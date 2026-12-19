@@ -1,0 +1,14 @@
+{
+  "name": "fund-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "自选基金数据看板：日涨幅、阶段涨幅、资产配置与特色数据",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=18.17"
+  }
+}

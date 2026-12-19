@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="自选基金数据看板：基金代码、名称、日涨幅、近3天/1周/2周/1月及阶段涨幅、资产配置、券种分类、净值日期与特色数据。"
+    />
+    <title>基金数据看板</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231d4ed8'/%3E%3Cpath d='M7 23V9M7 23h18' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M11 19l5-5 4 3 5-6' stroke='%23ffd166' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="skip-link" href="#fund-table-region">跳到基金表格</a>
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path
+                d="M4 19V5M4 19h16"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+              <path
+                d="m7 15 4-4 3 2.5 5-6.5"
+                stroke="currentColor"
+                stroke-width="2.1"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <circle cx="19" cy="7" r="1.7" fill="#ffd166" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <h1>基金数据看板</h1>
+            <p class="tagline">自选基金 · 净值表现 · 持仓结构</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <p class="status" data-state="loading">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="statusText" role="status" aria-live="polite">正在加载…</span>
+          </p>
+          <button type="button" class="btn btn-ghost" id="refreshBtn">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M20 11a8 8 0 1 0-2.34 5.66M20 5v6h-6"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>刷新数据</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="page">
+      <section class="toolbar" aria-labelledby="toolbarTitle">
+        <h2 class="visually-hidden" id="toolbarTitle">管理自选基金</h2>
+
+        <form class="add-form" id="addForm" autocomplete="off" novalidate>
+          <label class="visually-hidden" for="addInput">添加基金</label>
+          <div class="input-wrap">
+            <svg class="input-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" />
+              <path
+                d="m16 16 4 4"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
+            </svg>
+            <input
+              id="addInput"
+              name="q"
+              type="text"
+              inputmode="search"
+              placeholder="输入 6 位基金代码，或基金名称 / 简称"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="suggestions"
+              aria-autocomplete="list"
+              aria-describedby="addHint"
+              spellcheck="false"
+              autocapitalize="off"
+            />
+            <ul
+              class="suggestions"
+              id="suggestions"
+              role="listbox"
+              aria-label="基金搜索结果"
+              hidden
+            ></ul>
+          </div>
+          <button type="submit" class="btn btn-primary" id="addBtn">添加到自选</button>
+        </form>
+
+        <p class="hint" id="addHint">
+          支持代码或名称搜索；也可一次粘贴多个代码（逗号、空格分隔），例如
+          <span class="hint-code">025687, 110022</span>。
+        </p>
+        <p class="form-message" id="formMessage" role="status" aria-live="polite" hidden></p>
+        <div class="summary-chips" id="summaryChips" role="group" aria-label="列表概览"></div>
+      </section>
+
+      <section class="table-card" aria-labelledby="tableTitle">
+        <div class="table-card-head">
+          <div>
+            <h2 id="tableTitle">自选基金列表</h2>
+            <p class="sub" id="tableSub" role="status" aria-live="polite">正在加载基金数据…</p>
+          </div>
+          <div class="table-card-tools">
+            <form
+              class="filter-form"
+              id="filterForm"
+              role="search"
+              aria-label="搜索自选基金"
+              autocomplete="off"
+            >
+              <label class="visually-hidden" for="fundFilter">搜索自选基金</label>
+              <svg class="filter-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8" />
+                <path
+                  d="m16 16 4 4"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <input
+                id="fundFilter"
+                name="filter"
+                type="search"
+                inputmode="search"
+                placeholder="搜索代码、名称或基金公司"
+                aria-controls="fundBody"
+                spellcheck="false"
+                autocapitalize="off"
+              />
+              <button
+                type="button"
+                class="filter-clear"
+                id="clearFilter"
+                aria-label="清除搜索"
+                title="清除搜索"
+                hidden
+              >
+                ×
+              </button>
+            </form>
+            <div class="legend" role="group" aria-label="颜色说明">
+              <span><i class="dot dot-up"></i>上涨</span>
+              <span><i class="dot dot-down"></i>下跌</span>
+            </div>
+          </div>
+        </div>
+
+        <div
+          class="table-wrapper"
+          id="fund-table-region"
+          role="region"
+          aria-labelledby="fund-table-caption"
+          tabindex="0"
+        >
+          <table id="fundTable">
+            <caption id="fund-table-caption" class="visually-hidden">
+              自选基金：代码、名称、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3 月、近 6 月、近 1
+              年涨幅、资产配置、券种分类、净值日期与特色数据
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" class="col-code" aria-sort="none">
+                  <button type="button" class="sort-btn" data-sort="code">代码</button>
+                </th>
+                <th scope="col" class="col-name" aria-sort="none">
+                  <button type="button" class="sort-btn" data-sort="name">名称</button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="dayGrowth"
+                    title="最新净值日相对上一净值日的涨跌幅"
+                  >
+                    日涨幅
+                  </button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="d3"
+                    title="最近 3 个交易日累计涨幅，按日涨跌幅复利计算"
+                  >
+                    近3天<span class="visually-hidden">涨幅（最近 3 个交易日累计）</span>
+                  </button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="w1"
+                    title="最近 5 个交易日累计涨幅，按日涨跌幅复利计算"
+                  >
+                    近1周<span class="visually-hidden">涨幅（最近 5 个交易日累计）</span>
+                  </button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="w2"
+                    title="最近 10 个交易日累计涨幅，按日涨跌幅复利计算"
+                  >
+                    近2周<span class="visually-hidden">涨幅（最近 10 个交易日累计）</span>
+                  </button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="m1"
+                    title="最近 20 个交易日累计涨幅，按日涨跌幅复利计算；货币基金采用官方近 1 月涨幅"
+                  >
+                    近1月<span class="visually-hidden">涨幅</span>
+                  </button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="m3"
+                    title="最近 3 个月涨幅，优先采用官方区间涨幅"
+                  >
+                    近3月<span class="visually-hidden">涨幅</span>
+                  </button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="m6"
+                    title="最近 6 个月涨幅，优先采用官方区间涨幅"
+                  >
+                    近6月<span class="visually-hidden">涨幅</span>
+                  </button>
+                </th>
+                <th scope="col" class="col-num" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="y1"
+                    title="最近 1 年涨幅，优先采用官方区间涨幅"
+                  >
+                    近1年<span class="visually-hidden">涨幅</span>
+                  </button>
+                </th>
+                <th scope="col" class="col-alloc" title="最新报告期股票、债券、现金、其他、基金占净值比">
+                  资产配置
+                </th>
+                <th
+                  scope="col"
+                  class="col-bond"
+                  title="最新报告期利率债、信用债、可转债、其他债券占净值比，来自 fundBondInvestDistri"
+                >
+                  券种分类
+                </th>
+                <th scope="col" class="col-navdate">净值日期</th>
+                <th scope="col" class="col-feature" title="近 1 年风险指标与榜单标签">
+                  特色数据
+                </th>
+                <th scope="col" class="col-action">操作</th>
+              </tr>
+            </thead>
+            <tbody id="fundBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="trade-rules" id="tradeRules" aria-labelledby="tradeRulesTitle">
+        <div class="trade-rules-head">
+          <div>
+            <h2 id="tradeRulesTitle">交易规则</h2>
+            <p class="trade-rules-sub">场外开放式基金通用规则；具体以基金合同、招募说明书和销售机构为准。</p>
+          </div>
+          <span class="trade-rules-badge">T 日 15:00 截止</span>
+        </div>
+        <div class="trade-rules-grid">
+          <article class="trade-rule">
+            <h3>卖出时间</h3>
+            <p>
+              交易日 <strong>15:00 前</strong>提交卖出，按<strong>当日净值</strong>确认；15:00
+              后提交，顺延到下一交易日净值。周末和法定节假日不属于交易日。
+            </p>
+          </article>
+          <article class="trade-rule">
+            <h3>确认与到账</h3>
+            <p>
+              普通开放式基金一般 T+1 确认，资金通常 T+3～T+7 到账；货币基金通常 T+1；QDII
+              基金确认和到账时间更长，以销售机构实际处理为准。
+            </p>
+          </article>
+          <article class="trade-rule">
+            <h3>费用与场内交易</h3>
+            <p>
+              申购费、赎回费按基金合同、持有期限和销售平台折扣收取；持有不足 7
+              天通常收取不低于 1.5% 的赎回费。ETF/LOF 场内买卖按交易所规则和券商佣金执行。
+            </p>
+          </article>
+        </div>
+        <p class="trade-rules-note">
+          以上为常见规则，不同基金和销售渠道可能存在差异；交易前请以基金公司公告、基金合同及销售平台页面为准。
+        </p>
+      </section>
+
+      <section class="notes" aria-labelledby="notesTitle">
+        <h2 id="notesTitle">口径说明</h2>
+        <ol>
+          <li>
+            <strong>日涨幅</strong>取最新净值日相对上一净值日的涨跌幅；<strong>近1月</strong>为最近
+            20 个交易日累计涨幅（按日涨跌幅复利）；<strong>近3月 / 近6月 /
+            近1年</strong>优先采用天天基金官方区间涨幅，官方缺失时按历史净值估算。
+          </li>
+          <li>
+            <strong>近3天 / 近1周 / 近2周</strong>分别为最近 3 / 5 / 10
+            个交易日累计涨幅，均按日涨跌幅复利计算；货币基金不适用日涨跌幅口径，显示“—”。
+          </li>
+          <li>
+            <strong>资产配置</strong>为最新报告期股票 / 债券 / 现金 / 其他 / 基金占净值比；<strong
+              >券种分类</strong
+            >为最新报告期利率债、信用债、可转债及其他债券占净值比（来源
+            <code>fundBondInvestDistri</code>）。
+          </li>
+          <li>
+            <strong>特色数据</strong>包含近 1 年最大回撤、夏普比率、波动率、跟踪误差及榜单标签，来自基金概况接口。
+          </li>
+          <li>
+            数据由看板内置数据源直接取自天天基金公开接口（抓取逻辑迁自 TiantianFundApi）；仅供学习研究，不构成投资建议。基金历史业绩不代表未来表现。
+          </li>
+        </ol>
+      </section>
+
+    <footer class="footer">
+      <p>基金数据看板 · 数据缓存 5 分钟 · 需要手动刷新可获取最新净值</p>
+    </footer>
+    </main>
+
+    <dialog class="growth-dialog" id="growthDialog" aria-labelledby="growthDialogTitle">
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">日涨幅详情</p>
+            <h2 id="growthDialogTitle">基金名称</h2>
+            <p class="growth-dialog-meta" id="growthDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="growthDialogClose"
+            aria-label="关闭日涨幅详情"
+            title="关闭"
+          >
+            ×
+          </button>
+        </header>
+
+        <div class="growth-summary" id="growthDialogSummary"></div>
+
+        <section class="growth-table-section" id="growthTableSection" aria-labelledby="growthTableTitle">
+          <div class="growth-table-head">
+            <h3 id="growthTableTitle">每日涨跌幅</h3>
+            <p class="growth-table-hint">按净值日期从新到旧排列</p>
+          </div>
+          <div class="growth-table-wrap">
+            <table class="growth-table">
+              <thead>
+                <tr>
+                  <th scope="col">日期</th>
+                  <th scope="col" class="growth-pct-col">日涨跌幅</th>
+                </tr>
+              </thead>
+              <tbody id="growthTableBody"></tbody>
+            </table>
+          </div>
+          <div class="growth-table-foot">
+            <div class="growth-table-foot-info">
+              <span class="growth-count" id="growthCount"></span>
+              <p class="growth-load-message" id="growthLoadMessage" role="status" aria-live="polite" hidden></p>
+            </div>
+            <button type="button" class="btn growth-load-more" id="growthLoadMore">加载更多</button>
+          </div>
+        </section>
+
+        <p class="growth-dialog-note" id="growthDialogNote"></p>
+      </div>
+    </dialog>
+  </body>
+</html>

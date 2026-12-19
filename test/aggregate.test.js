@@ -1,0 +1,477 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  num,
+  round,
+  parseDateUTC,
+  shiftMonthsUTC,
+  normalizeHistory,
+  extractDailyHistory,
+  compoundTradingDays,
+  compoundSinceDate,
+  extractAllocation,
+  extractBondAllocation,
+  extractHighlight,
+  buildRow,
+} = require('../lib/aggregate');
+
+const day = (date, nav, pct) => ({ date, nav, pct });
+
+test('num 把上游的缺失值和字符串数字统一成 number | null', () => {
+  assert.equal(num('--'), null);
+  assert.equal(num('---'), null);
+  assert.equal(num(''), null);
+  assert.equal(num('null'), null);
+  assert.equal(num(null), null);
+  assert.equal(num(undefined), null);
+  assert.equal(num(NaN), null);
+  assert.equal(num(Infinity), null);
+  assert.equal(num('1.23'), 1.23);
+  assert.equal(num('  -22.19  '), -22.19);
+  assert.equal(num('0'), 0);
+  assert.equal(num(0), 0);
+  assert.equal(num('1,234'), null);
+  assert.equal(num('abc'), null);
+});
+
+test('round 处理空值和四舍五入', () => {
+  assert.equal(round(1.23456), 1.2346);
+  assert.equal(round(-1.23456, 2), -1.23);
+  assert.equal(round(null), null);
+  assert.equal(round(undefined), null);
+});
+
+test('normalizeHistory 过滤无效日期并按日期升序排列', () => {
+  const rows = normalizeHistory({
+    Datas: [
+      { FSRQ: '2024-01-03', DWJZ: '1.5000', JZZZL: '0.10' },
+      { FSRQ: '', DWJZ: '9.99', JZZZL: '1.00' },
+      { FSRQ: '2024-01-02', DWJZ: '1.4985', JZZZL: '--' },
+      { FSRQ: '2024-01-04', DWJZ: '1.5100', JZZZL: '0.67' },
+    ],
+  });
+  assert.deepEqual(rows, [
+    day('2024-01-02', 1.4985, null),
+    day('2024-01-03', 1.5, 0.1),
+    day('2024-01-04', 1.51, 0.67),
+  ]);
+  assert.deepEqual(normalizeHistory(null), []);
+  assert.deepEqual(normalizeHistory({ Datas: 'oops' }), []);
+});
+
+test('extractDailyHistory 返回按日期从新到旧的日涨跌幅列表', () => {
+  const rows = extractDailyHistory({
+    TotalCount: 240,
+    Datas: [
+      { FSRQ: '2024-01-02', DWJZ: '1.4985', JZZZL: '--' },
+      { FSRQ: '2024-01-04', DWJZ: '1.5100', JZZZL: '0.67' },
+      { FSRQ: '2024-01-03', DWJZ: '1.5000', JZZZL: '0.10' },
+    ],
+  });
+  assert.deepEqual(rows, [
+    { date: '2024-01-04', pct: 0.67 },
+    { date: '2024-01-03', pct: 0.1 },
+    { date: '2024-01-02', pct: null },
+  ]);
+  assert.deepEqual(extractDailyHistory(null), []);
+});
+
+test('parseDateUTC 与 shiftMonthsUTC 按 UTC 自然月回退', () => {
+  assert.equal(parseDateUTC('2024-01-03'), Date.UTC(2024, 0, 3));
+  assert.ok(Number.isNaN(parseDateUTC('')));
+  assert.equal(shiftMonthsUTC(Date.UTC(2024, 0, 31), 1), Date.UTC(2023, 11, 31));
+  assert.equal(shiftMonthsUTC(Date.UTC(2024, 2, 31), 1), Date.UTC(2024, 1, 29));
+  assert.equal(shiftMonthsUTC(Date.UTC(2024, 7, 31), 6), Date.UTC(2024, 1, 29));
+  assert.equal(shiftMonthsUTC(Date.UTC(2025, 7, 18), 12), Date.UTC(2024, 7, 18));
+});
+
+test('compoundTradingDays 对最近 N 个交易日的日涨跌幅做复利', () => {
+  const rows = [
+    day('2024-01-02', 1.0, 5.0),
+    day('2024-01-03', 1.01, 1.0),
+    day('2024-01-04', 1.0302, 2.0),
+    day('2024-01-05', 1.0199, -1.0),
+  ];
+  const expected = ((1 + 0.01) * (1 + 0.02) * (1 - 0.01) - 1) * 100;
+  assert.ok(Math.abs(compoundTradingDays(rows, 3) - expected) < 1e-10);
+  assert.equal(compoundTradingDays(rows, 10), null);
+  assert.equal(compoundTradingDays(rows, 4), null, '至少需要 N+1 条净值才能取 N 个日涨跌幅');
+  assert.equal(compoundTradingDays([], 3), null);
+  assert.equal(compoundTradingDays(null, 3), null);
+  assert.equal(compoundTradingDays(rows, 0), null);
+});
+
+test('compoundTradingDays 在日涨跌幅缺失时退回净值比值', () => {
+  const rows = [
+    day('2024-01-02', 1.0, null),
+    day('2024-01-03', 1.05, 5.0),
+    day('2024-01-04', 1.08, 2.86),
+    day('2024-01-05', 1.1, null),
+  ];
+  assert.ok(Math.abs(compoundTradingDays(rows, 3) - 10) < 1e-9);
+  const badNav = rows.map((row) => ({ ...row, nav: row.nav > 0 && row.date === '2024-01-05' ? 0 : row.nav }));
+  assert.equal(compoundTradingDays(badNav, 3), null);
+});
+
+test('compoundSinceDate 从目标日期前最后一个净值日开始计算', () => {
+  const rows = [
+    day('2024-01-31', 1.0, 0),
+    day('2024-02-29', 1.01, 1.0),
+    day('2024-03-29', 1.0302, 2.0),
+  ];
+  const expected = (1.01 * 1.02 - 1) * 100;
+  assert.ok(Math.abs(compoundSinceDate(rows, Date.UTC(2024, 0, 31)) - expected) < 1e-10);
+  assert.equal(compoundSinceDate(rows, Date.UTC(2024, 0, 15)), null, '目标日期早于首条净值时无参照点');
+  assert.equal(compoundSinceDate(rows, Date.UTC(2023, 11, 31)), null);
+  assert.equal(compoundSinceDate(rows, Date.UTC(2024, 2, 29)), null);
+  assert.equal(compoundSinceDate([], Date.UTC(2024, 0, 1)), null);
+});
+
+test('compoundSinceDate 在日涨跌幅缺失时退回净值比值', () => {
+  const rows = [
+    day('2024-01-31', 1.0, 0),
+    day('2024-02-29', 1.05, null),
+    day('2024-03-29', 1.1, 4.0),
+  ];
+  assert.ok(Math.abs(compoundSinceDate(rows, Date.UTC(2024, 0, 31)) - 10) < 1e-9);
+});
+
+test('extractAllocation 选最新且有数据的报告期', () => {
+  const allocation = extractAllocation({
+    fundAssetAllocationByDate: {
+      '2024-03-31': [{ GP: '1', ZQ: '2', HB: '3', QT: '4' }],
+      '2024-09-30': [{ GP: '78.21', ZQ: '20.82', HB: '0.45', QT: '0.52', JJ: '--' }],
+      '2024-12-31': [],
+      '2024-06-30': [{ GP: '--', ZQ: '', HB: null, QT: '--', JJ: '' }],
+    },
+  });
+  assert.deepEqual(allocation, {
+    date: '2024-09-30',
+    stock: 78.21,
+    bond: 20.82,
+    cash: 0.45,
+    other: 0.52,
+    fund: null,
+  });
+  assert.equal(extractAllocation({ fundAssetAllocationByDate: { '2024-09-30': [{ GP: '--' }] } }), null);
+  assert.equal(extractAllocation({}), null);
+  assert.equal(extractAllocation(null), null);
+});
+
+test('extractBondAllocation 取最新报告期并映射券种分类', () => {
+  const bond = extractBondAllocation({
+    fundBondInvestDistri: [
+      { REPORTDATE: '2024-06-30', BONDTYPENEW: '2', PCTNV: '99.00' },
+      { REPORTDATE: '2024-09-30', BONDTYPENEW: '2', PCTNV: '4.32' },
+      { REPORTDATE: '2024-09-30', BONDTYPENEW: '1', PCTNV: '0.0' },
+      { REPORTDATE: '2024-09-30', BONDTYPENEW: '4', PCTNV: '1.00' },
+      { REPORTDATE: '2024-09-30', BONDTYPENEW: '3', PCTNV: '2.04' },
+      { REPORTDATE: '2024-09-30', BONDTYPENEW: '9', PCTNV: '999.00' },
+      { REPORTDATE: 'bad-date', BONDTYPENEW: '2', PCTNV: '888.00' },
+    ],
+  });
+  assert.deepEqual(bond, {
+    date: '2024-09-30',
+    interestRate: 4.32,
+    credit: 0,
+    convertible: 2.04,
+    other: 1,
+  });
+  assert.deepEqual(
+    extractBondAllocation({ fundBondInvestDistri: [{ REPORTDATE: '2024-09-30', BONDTYPENEW: '2', PCTNV: '5' }] }),
+    { date: '2024-09-30', interestRate: 5, credit: null, convertible: null, other: null },
+  );
+  assert.equal(extractBondAllocation({ fundBondInvestDistri: [] }), null);
+  assert.equal(extractBondAllocation({}), null);
+  assert.equal(extractBondAllocation(undefined), null);
+});
+
+test('extractHighlight 收集榜单标签、风险指标与排名', () => {
+  const highlight = extractHighlight({
+    uniqueInfo: [
+      {
+        LABELINFO: [
+          { BUSINESSTEXT: '入选·热基定投榜' },
+          { BUSINESSTEXT: ' 入选·热基定投榜 ' },
+          { BUSINESSTEXT: '' },
+          { BUSINESSTEXT: null },
+        ],
+        MAXRETRA1: '25.5337',
+        MAXRETRA_1NRANK: '212',
+        SHARP1: '-0.8196',
+        SHARP_1NRANK: '243',
+        STDDEV1: '16.1862',
+        STDDEV_1NRANK: '82',
+        TRKERROR1: '--',
+        TRKERROR_1NRANK: '--',
+      },
+    ],
+  });
+  assert.deepEqual(highlight, {
+    labels: ['入选·热基定投榜'],
+    maxDrawdown1y: 25.5337,
+    maxDrawdownRank: 212,
+    sharpe1y: -0.8196,
+    sharpeRank: 243,
+    volatility1y: 16.1862,
+    volatilityRank: 82,
+    trackingError1y: null,
+    trackingErrorRank: null,
+  });
+  assert.equal(extractHighlight({ uniqueInfo: [{ LABELINFO: [], SHARP1: '--' }] }), null);
+  assert.equal(extractHighlight({}), null);
+});
+
+function sampleOverview() {
+  return {
+    data: {
+      baseInfo: [
+        {
+          FCODE: '025687',
+          SHORTNAME: '国泰半导体制造精选混合发起C',
+          FTYPE: '混合型-偏股',
+          JJGS: '国泰基金',
+          RZDF: '0.63',
+          FSRQ: '2024-01-06',
+        },
+      ],
+      FundPeriodIncrease: [
+        { title: 'Y', syl: '13.03', rank: '123' },
+        { title: '3Y', syl: '-22.19', rank: '456' },
+        { title: '6Y', syl: '--', rank: '--' },
+        { title: '1N', syl: '62.45', rank: '789' },
+        { title: '2N', syl: '999.00', rank: '1' },
+      ],
+      uniqueInfo: [
+        {
+          LABELINFO: [{ BUSINESSTEXT: '入选·热基收益榜' }],
+          MAXRETRA1: '54.6894',
+          MAXRETRA_1NRANK: '1507',
+          SHARP1: '--',
+        },
+      ],
+    },
+  };
+}
+
+function sampleHistory() {
+  return {
+    TotalCount: 240,
+    Datas: [
+      { FSRQ: '2024-01-06', DWJZ: '1.12', JZZZL: '0.63' },
+      { FSRQ: '2024-01-05', DWJZ: '1.1130', JZZZL: '-2.02' },
+      { FSRQ: '2024-01-04', DWJZ: '1.1360', JZZZL: '-0.35' },
+      { FSRQ: '2024-01-03', DWJZ: '1.1400', JZZZL: '3.69' },
+      { FSRQ: '2024-01-02', DWJZ: '1.0994', JZZZL: '-2.21' },
+    ],
+  };
+}
+
+function samplePosition() {
+  return {
+    data: {
+      fundAssetAllocationByDate: {
+        '2024-09-30': [{ GP: '94.16', ZQ: '4.32', HB: '3.1', QT: '0', JJ: '--' }],
+      },
+      fundBondInvestDistri: [
+        { REPORTDATE: '2024-06-30', BONDTYPENEW: '2', PCTNV: '99.0' },
+        { REPORTDATE: '2024-09-30', BONDTYPENEW: '2', PCTNV: '4.32' },
+        { REPORTDATE: '2024-09-30', BONDTYPENEW: '1', PCTNV: '0.0' },
+        { REPORTDATE: '2024-09-30', BONDTYPENEW: '3', PCTNV: '2.04' },
+        { REPORTDATE: '2024-09-30', BONDTYPENEW: '4', PCTNV: '1.0' },
+      ],
+    },
+  };
+}
+
+test('buildRow 组装表格一行，映射官方区间并计算近 3 天/1 周/2 周', () => {
+  const row = buildRow('025687', {
+    overview: sampleOverview(),
+    position: samplePosition(),
+    history: sampleHistory(),
+    warnings: ['示例提示'],
+  });
+  assert.equal(row.code, '025687');
+  assert.equal(row.name, '国泰半导体制造精选混合发起C');
+  assert.equal(row.type, '混合型-偏股');
+  assert.equal(row.company, '国泰基金');
+  assert.equal(row.navDate, '2024-01-06');
+  assert.equal(row.dayGrowth, 0.63);
+  assert.equal(row.isMoneyFund, false);
+  assert.equal(row.historyTotal, 240);
+  assert.deepEqual(row.dailyGrowth, [
+    { date: '2024-01-02', pct: -2.21 },
+    { date: '2024-01-03', pct: 3.69 },
+    { date: '2024-01-04', pct: -0.35 },
+    { date: '2024-01-05', pct: -2.02 },
+    { date: '2024-01-06', pct: 0.63 },
+  ]);
+  assert.equal(row.available, true);
+  assert.deepEqual(row.warnings, ['示例提示']);
+
+  const d3Expected = ((1 - 0.0202) * (1 - 0.0035) * (1 + 0.0063) - 1) * 100;
+  assert.ok(Math.abs(row.growth.d3 - round(d3Expected)) < 0.0001);
+  assert.equal(row.growthSource.d3, 'calc');
+  // 只有 5 条净值（4 个完整日涨跌幅），近 1 周（5 个交易日）和近 2 周（10 个交易日）无法计算
+  assert.equal(row.growth.w1, null);
+  assert.equal(row.growthSource.w1, null);
+  assert.equal(row.growth.w2, null);
+  assert.equal(row.growthSource.w2, null);
+  assert.equal(row.growth.m1, null, '非货币基金近 1 月只按最近 20 个交易日计算，历史不足时不回填官方值');
+  assert.equal(row.growthSource.m1, null);
+  assert.equal(row.growthRank.m1, null);
+  assert.equal(row.growth.m3, -22.19);
+  assert.equal(row.growthRank.m3, 456);
+  assert.equal(row.growth.m6, null, '官方 -- 且历史不足 6 个月时不输出伪数据');
+  assert.equal(row.growth.y1, 62.45);
+  assert.equal(row.growthRank.y1, 789);
+
+  assert.deepEqual(row.allocation, {
+    date: '2024-09-30',
+    stock: 94.16,
+    bond: 4.32,
+    cash: 3.1,
+    other: 0,
+    fund: null,
+  });
+  assert.deepEqual(row.bondAllocation, {
+    date: '2024-09-30',
+    interestRate: 4.32,
+    credit: 0,
+    convertible: 2.04,
+    other: 1,
+  });
+  assert.deepEqual(row.highlight.labels, ['入选·热基收益榜']);
+  assert.equal(row.highlight.maxDrawdown1y, 54.6894);
+  assert.equal(row.highlight.sharpe1y, null);
+  assert.equal(row.highlight.volatility1y, null);
+});
+
+test('buildRow 用最近 5 个交易日复利计算近 1 周，历史不足 6 条净值时为空', () => {
+  const history = {
+    // 上游默认最新在前；近 1 周取最后 5 个日涨跌幅（2024-01-03 至 2024-01-09），2024-01-02 只作为净值参照。
+    Datas: [
+      { FSRQ: '2024-01-09', DWJZ: '1.0304', JZZZL: '0.30' },
+      { FSRQ: '2024-01-08', DWJZ: '1.0273', JZZZL: '2.00' },
+      { FSRQ: '2024-01-05', DWJZ: '1.0072', JZZZL: '-0.50' },
+      { FSRQ: '2024-01-04', DWJZ: '1.0122', JZZZL: '1.00' },
+      { FSRQ: '2024-01-03', DWJZ: '1.0022', JZZZL: '0.50' },
+      { FSRQ: '2024-01-02', DWJZ: '0.9972', JZZZL: '--' },
+    ],
+  };
+  const row = buildRow('123456', { history });
+  const expected = ((1 + 0.005) * (1 + 0.01) * (1 - 0.005) * (1 + 0.02) * (1 + 0.003) - 1) * 100;
+  assert.ok(Math.abs(row.growth.w1 - round(expected)) < 0.0001);
+  assert.equal(row.growthSource.w1, 'calc');
+  // 近 1 周与近 2 周互不替代：只有 6 条净值时近 2 周仍为空。
+  assert.equal(row.growth.w2, null);
+  assert.equal(row.growthSource.w2, null);
+  assert.equal(row.growth.d3, round(((1 - 0.005) * (1 + 0.02) * (1 + 0.003) - 1) * 100));
+
+  const fiveRowsOnly = buildRow('123456', { history: { Datas: history.Datas.slice(0, 5) } });
+  assert.equal(fiveRowsOnly.growth.w1, null, '5 条净值只能得到 4 个日涨跌幅，不足以计算 5 个交易日');
+  assert.equal(fiveRowsOnly.growthSource.w1, null);
+});
+
+test('buildRow 对货币基金不计算日涨跌幅外的近 3 天/1 周/2 周', () => {
+  const overview = sampleOverview();
+  overview.data.baseInfo[0] = {
+    ...overview.data.baseInfo[0],
+    SHORTNAME: '天弘余额宝货币',
+    FTYPE: '货币型-普通货币',
+    RZDF: '--',
+  };
+  const row = buildRow('000198', { overview, history: sampleHistory() });
+  assert.equal(row.isMoneyFund, true);
+  assert.equal(row.dayGrowth, null);
+  assert.equal(row.growth.d3, null);
+  assert.equal(row.growth.w1, null);
+  assert.equal(row.growth.w2, null);
+  assert.equal(row.growthSource.d3, null);
+  assert.equal(row.growthSource.w1, null);
+  assert.equal(row.growthSource.w2, null);
+  assert.equal(row.growth.m1, 13.03, '官方区间数据仍保留');
+  assert.equal(row.growthSource.m1, 'official', '货币基金无日涨跌幅口径，近 1 月沿用官方值');
+  assert.equal(row.growthRank.m1, 123);
+  assert.equal(row.available, true);
+});
+
+test('buildRow 非货币基金近 1 月取最近 20 个交易日复利', () => {
+  const history = { Datas: [] };
+  for (let i = 0; i < 21; i++) {
+    history.Datas.push({
+      FSRQ: `2024-03-${String(i + 1).padStart(2, '0')}`,
+      DWJZ: String(1 + i * 0.01),
+      JZZZL: i === 0 ? '--' : '1.00',
+    });
+  }
+  const row = buildRow('123456', { overview: sampleOverview(), history });
+  const expected = (1.01 ** 20 - 1) * 100;
+  assert.ok(Math.abs(row.growth.m1 - round(expected)) < 0.0001);
+  assert.equal(row.growthSource.m1, 'calc');
+  assert.equal(row.growthRank.m1, null, '不再展示官方近 1 月排名');
+});
+
+test('buildRow 在日涨跌幅缺失时用最新净值日涨跌幅；不足 20 个交易日时近 1 月为空', () => {
+  const overview = {
+    data: {
+      baseInfo: [{ FCODE: '123456', SHORTNAME: '测试基金', FTYPE: '股票型', RZDF: '--', FSRQ: '2024-05-31' }],
+      FundPeriodIncrease: [],
+    },
+  };
+  const history = {
+    Datas: [
+      { FSRQ: '2024-05-31', DWJZ: '1.10', JZZZL: '10.00' },
+      { FSRQ: '2024-04-30', DWJZ: '1.00', JZZZL: '--' },
+    ],
+  };
+  const row = buildRow('123456', { overview, history });
+  assert.equal(row.dayGrowth, 10);
+  assert.equal(row.growth.m1, null);
+  assert.equal(row.growthSource.m1, null);
+  assert.equal(row.growth.d3, null);
+  assert.equal(row.growth.m3, null);
+  assert.equal(row.highlight, null);
+  assert.equal(row.allocation, null);
+  assert.equal(row.bondAllocation, null);
+});
+
+test('buildRow 在上游完全缺失时安全返回不可用行', () => {
+  const row = buildRow('999999', {});
+  assert.equal(row.code, '999999');
+  assert.equal(row.name, null);
+  assert.equal(row.type, null);
+  assert.equal(row.navDate, null);
+  assert.equal(row.dayGrowth, null);
+  assert.equal(row.available, false);
+  assert.equal(row.isMoneyFund, false);
+  assert.deepEqual(row.dailyGrowth, []);
+  assert.deepEqual(row.growth, { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null });
+  assert.deepEqual(row.growthSource, { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null });
+  assert.equal(row.allocation, null);
+  assert.equal(row.bondAllocation, null);
+  assert.equal(row.highlight, null);
+  assert.deepEqual(row.warnings, []);
+  assert.doesNotThrow(() => buildRow('000000', { overview: {}, position: {}, history: {} }));
+});
+
+test('buildRow 只凭历史净值也能生成可用行（上游概况接口失败时）', () => {
+  const history = {
+    Datas: [
+      { FSRQ: '2024-01-05', DWJZ: '1.03027575', JZZZL: '1.5' },
+      { FSRQ: '2024-01-04', DWJZ: '1.01505', JZZZL: '1.0' },
+      { FSRQ: '2024-01-03', DWJZ: '1.005', JZZZL: '0.5' },
+      { FSRQ: '2024-01-02', DWJZ: '1.0', JZZZL: '--' },
+    ],
+  };
+  const row = buildRow('888888', { history });
+  assert.equal(row.available, true);
+  assert.equal(row.name, null);
+  assert.equal(row.navDate, '2024-01-05');
+  assert.equal(row.dayGrowth, 1.5);
+  const expected = (1.005 * 1.01 * 1.015 - 1) * 100;
+  assert.ok(Math.abs(row.growth.d3 - expected) < 0.0001);
+  assert.equal(row.growthSource.d3, 'calc');
+});

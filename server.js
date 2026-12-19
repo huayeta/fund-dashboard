@@ -1,0 +1,612 @@
+'use strict';
+
+const http = require('node:http');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+
+const { buildRow, extractDailyHistory, num } = require('./lib/aggregate');
+const { createTiantianClient } = require('./lib/tiantian');
+
+const PORT = Number(process.env.PORT || 5180);
+const HOST = process.env.HOST || '127.0.0.1';
+const CACHE_TTL_MS = Number(process.env.CACHE_TTL_MS || 5 * 60 * 1000);
+const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 20000);
+const FUND_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.FUND_CONCURRENCY || 4)));
+const MAX_WATCHLIST = Math.max(1, Math.min(300, Number(process.env.MAX_WATCHLIST || 100)));
+const MAX_QUERY = Math.max(MAX_WATCHLIST, 100);
+const HISTORY_PAGE_SIZE = 240;
+
+// TiantianFundApi 中用到的四个数据接口已迁入 lib/tiantian.js，由本进程直接向数据源取数。
+const tiantian = createTiantianClient({ timeoutMs: UPSTREAM_TIMEOUT_MS });
+const UPSTREAM_CALLS = Object.freeze({
+  jjxqy1_2: tiantian.getFundOverview, // 基金概况、阶段涨幅、特色数据
+  jjxqy2: tiantian.getFundPosition, // 持仓与资产配置
+  fundMNHisNetList: tiantian.getFundHistory, // 历史净值
+  fundSearch: tiantian.searchFunds, // 基金搜索联想
+});
+
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const DATA_DIR = path.resolve(__dirname, 'data');
+const WATCHLIST_FILE = path.join(DATA_DIR, 'watchlist.json');
+
+const DEFAULT_CODES = [
+  '025687',
+  '110022',
+  '110020',
+  '000198',
+  '003834',
+  '016874',
+  '161725',
+  '005827',
+  '110011',
+  '000001',
+];
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "font-src 'self'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+};
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+  }
+}
+
+function logError(...args) {
+  console.error(new Date().toISOString(), ...args);
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function isFundCode(value) {
+  return /^\d{6}$/.test(String(value || ''));
+}
+
+function normalizeCodes(values) {
+  const result = [];
+  for (const value of values) {
+    const code = String(value ?? '').trim();
+    if (isFundCode(code) && !result.includes(code)) result.push(code);
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// 上游接口：直连数据源，带内存缓存、并发去重、超时与错误归一
+// ---------------------------------------------------------------------------
+
+const cache = new Map();
+const inflight = new Map();
+
+async function fetchUpstream(name, params = {}, { force = false, ttl = CACHE_TTL_MS } = {}) {
+  const call = UPSTREAM_CALLS[name];
+  if (!call) throw new Error(`未知上游接口：${name}`);
+  const qs = new URLSearchParams(params).toString();
+  const key = `${name}?${qs}`;
+
+  if (!force) {
+    const hit = cache.get(key);
+    if (hit && hit.expiresAt > Date.now()) return hit.value;
+  }
+  if (inflight.has(key)) return inflight.get(key);
+
+  const promise = (async () => {
+    let data;
+    try {
+      data = await call(params);
+    } catch (err) {
+      // lib/tiantian.js 的报错已包含中文接口名与原因；这里只兜底非标准异常。
+      throw new Error(err?.message || `请求上游接口 ${name} 失败`);
+    }
+
+    cache.set(key, { value: data, expiresAt: Date.now() + ttl });
+    if (cache.size > 800) {
+      const now = Date.now();
+      for (const [k, entry] of cache) {
+        if (entry.expiresAt <= now) cache.delete(k);
+      }
+      while (cache.size > 800) cache.delete(cache.keys().next().value);
+    }
+    return data;
+  })();
+
+  inflight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    inflight.delete(key);
+  }
+}
+
+async function mapLimit(items, limit, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+async function fetchFundRow(code, refresh) {
+  const options = { force: refresh };
+  const settled = await Promise.allSettled([
+    fetchUpstream('jjxqy1_2', { fcode: code }, options),
+    fetchUpstream('jjxqy2', { fcode: code }, options),
+    fetchUpstream('fundMNHisNetList', { FCODE: code, pageIndex: 1, pagesize: HISTORY_PAGE_SIZE }, options),
+  ]);
+
+  const warnings = [];
+  const unwrap = (result, label) => {
+    if (result.status === 'fulfilled') return result.value;
+    const reason = result.reason?.message || '未知错误';
+    warnings.push(reason.startsWith(label) ? reason : `${label}获取失败：${reason}`);
+    return null;
+  };
+
+  const overview = unwrap(settled[0], '基金概况');
+  const position = unwrap(settled[1], '持仓配置');
+  const history = unwrap(settled[2], '历史净值');
+
+  if (overview && overview.success === false) {
+    warnings.push(`基金概况返回异常${overview.firstError ? `：${overview.firstError}` : ''}`);
+  }
+  if (position && position.success === false) {
+    warnings.push(`持仓配置返回异常${position.firstError ? `：${position.firstError}` : ''}`);
+  }
+  if (history && history.ErrCode !== undefined && Number(history.ErrCode) !== 0) {
+    warnings.push(`历史净值返回异常${history.ErrMsg ? `：${history.ErrMsg}` : ''}`);
+  }
+
+  let row;
+  try {
+    row = buildRow(code, { overview, position, history, warnings });
+  } catch (err) {
+    logError(`解析基金 ${code} 失败`, err);
+    warnings.push('数据解析失败，已保留基础信息');
+    row = {
+      code,
+      name: null,
+      type: null,
+      company: null,
+      navDate: null,
+      dayGrowth: null,
+      isMoneyFund: false,
+      dailyGrowth: [],
+      historyTotal: 0,
+      growth: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
+      growthSource: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
+      growthRank: { m1: null, m3: null, m6: null, y1: null },
+      allocation: null,
+      bondAllocation: null,
+      highlight: null,
+      available: false,
+      warnings,
+    };
+  }
+
+  if (!row.available && warnings.length === 0) {
+    warnings.push('未找到该基金的数据，请检查基金代码');
+  }
+  row.warnings = warnings;
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// 自选列表持久化
+// ---------------------------------------------------------------------------
+
+let watchlist = [...DEFAULT_CODES];
+let persistChain = Promise.resolve();
+
+async function loadWatchlist() {
+  try {
+    const raw = await fsp.readFile(WATCHLIST_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.codes)) {
+      watchlist = normalizeCodes(parsed.codes);
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') logError('读取自选列表失败，将使用默认列表', err);
+    watchlist = normalizeCodes(DEFAULT_CODES);
+    await saveWatchlist();
+  }
+}
+
+function saveWatchlist() {
+  const snapshot = `${JSON.stringify({ codes: watchlist }, null, 2)}\n`;
+  persistChain = persistChain
+    .then(async () => {
+      await fsp.mkdir(DATA_DIR, { recursive: true });
+      await fsp.writeFile(WATCHLIST_FILE, snapshot, 'utf8');
+    })
+    .catch((err) => logError('写入自选列表失败', err));
+  return persistChain;
+}
+
+function readJsonBody(req, limit = 16 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new HttpError(413, '请求体过大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new HttpError(400, '请求体不是有效的 JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// API 路由
+// ---------------------------------------------------------------------------
+
+async function handleFunds(req, res, url) {
+  const rawCodes = url.searchParams.get('codes');
+  const codes = rawCodes === null
+    ? [...watchlist]
+    : normalizeCodes(rawCodes.split(','));
+  const refresh = ['1', 'true', 'yes', 'on'].includes(
+    String(url.searchParams.get('refresh') || '').toLowerCase(),
+  );
+
+  if (codes.length > MAX_QUERY) {
+    throw new HttpError(400, `一次最多查询 ${MAX_QUERY} 只基金`);
+  }
+  if (rawCodes !== null) {
+    const invalid = rawCodes.split(',').map((s) => s.trim()).filter(Boolean).find((c) => !isFundCode(c));
+    if (invalid) throw new HttpError(400, `基金代码格式不正确：${invalid}（应为 6 位数字）`);
+  }
+
+  const startedAt = Date.now();
+  const rows = await mapLimit(codes, FUND_CONCURRENCY, async (code) => {
+    try {
+      return await fetchFundRow(code, refresh);
+    } catch (err) {
+      logError(`加载基金 ${code} 失败`, err);
+      return {
+        code,
+        name: null,
+        type: null,
+        company: null,
+        navDate: null,
+        dayGrowth: null,
+        isMoneyFund: false,
+        dailyGrowth: [],
+        historyTotal: 0,
+        growth: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
+        growthSource: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
+        growthRank: { m1: null, m3: null, m6: null, y1: null },
+        allocation: null,
+        bondAllocation: null,
+        highlight: null,
+        available: false,
+        warnings: [`加载失败：${err.message || '未知错误'}`],
+      };
+    }
+  });
+
+  sendJson(res, 200, {
+    generatedAt: new Date().toISOString(),
+    elapsedMs: Date.now() - startedAt,
+    codes,
+    rows,
+  });
+}
+
+const GROWTH_DEFAULT_PAGE_SIZE = 30;
+const GROWTH_MAX_PAGE_SIZE = 100;
+
+async function handleFundGrowthHistory(req, res, url, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const rawPage = url.searchParams.get('page');
+  const rawSize = url.searchParams.get('pageSize');
+  const page = rawPage === null || rawPage === '' ? 1 : Number(rawPage);
+  const pageSize = rawSize === null || rawSize === '' ? GROWTH_DEFAULT_PAGE_SIZE : Number(rawSize);
+  if (!Number.isInteger(page) || page < 1 || page > 10000) throw new HttpError(400, '页码应为正整数');
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > GROWTH_MAX_PAGE_SIZE) {
+    throw new HttpError(400, `每页数量应为 1–${GROWTH_MAX_PAGE_SIZE} 的整数`);
+  }
+
+  let data;
+  try {
+    data = await fetchUpstream('fundMNHisNetList', { FCODE: code, pageIndex: page, pagesize: pageSize });
+  } catch (err) {
+    const message = err?.message || '未知错误';
+    throw new HttpError(502, message.startsWith('历史净值') ? message : `历史净值获取失败：${message}`);
+  }
+
+  const rows = extractDailyHistory(data);
+  const reported = num(data?.TotalCount);
+  const totalCount = reported !== null ? reported : rows.length;
+  const hasMore = rows.length > 0 && page * pageSize < totalCount;
+  sendJson(res, 200, { code, page, pageSize, totalCount, hasMore, rows });
+}
+
+async function handleSearch(req, res, url) {
+  const query = String(url.searchParams.get('q') || '').trim();
+  if (!query) return sendJson(res, 200, { results: [] });
+  if (query.length > 40) throw new HttpError(400, '搜索关键词过长');
+
+  let data;
+  try {
+    data = await fetchUpstream('fundSearch', { key: query, m: 1 }, { ttl: 60 * 1000 });
+  } catch (err) {
+    const message = err?.message || '未知错误';
+    throw new HttpError(502, message.startsWith('基金搜索') ? message : `基金搜索失败：${message}`);
+  }
+
+  const list = Array.isArray(data?.Datas) ? data.Datas : [];
+  const results = [];
+  for (const item of list) {
+    const code = String(item?.CODE || item?._id || '').trim();
+    if (!isFundCode(code) || results.some((r) => r.code === code)) continue;
+    const fundBase = item?.FundBaseInfo || {};
+    results.push({
+      code,
+      name: item?.NAME || fundBase.SHORTNAME || '',
+      type: fundBase.FTYPE || '',
+      company: fundBase.JJGS || '',
+      inWatchlist: watchlist.includes(code),
+    });
+    if (results.length >= 8) break;
+  }
+  sendJson(res, 200, { results });
+}
+
+async function handleWatchlistAdd(req, res) {
+  const body = await readJsonBody(req);
+  let incoming = [];
+  if (Array.isArray(body.codes)) incoming = body.codes;
+  else if (body.code !== undefined) incoming = [body.code];
+  else throw new HttpError(400, '请提供基金代码');
+
+  incoming = [...new Set(incoming.map((value) => String(value ?? '').trim()).filter(Boolean))];
+  if (!incoming.length) throw new HttpError(400, '请提供基金代码');
+  for (const code of incoming) {
+    if (!isFundCode(code)) throw new HttpError(400, `基金代码格式不正确：${code}（应为 6 位数字）`);
+  }
+  if (incoming.length > MAX_WATCHLIST) {
+    throw new HttpError(400, `一次最多添加 ${MAX_WATCHLIST} 只基金`);
+  }
+
+  const existing = incoming.filter((code) => watchlist.includes(code));
+  const added = incoming.filter((code) => !watchlist.includes(code));
+  if (watchlist.length + added.length > MAX_WATCHLIST) {
+    throw new HttpError(400, `自选列表最多保存 ${MAX_WATCHLIST} 只基金，当前已有 ${watchlist.length} 只`);
+  }
+
+  watchlist = [...watchlist, ...added];
+  if (added.length) await saveWatchlist();
+  sendJson(res, 200, { codes: watchlist, added, existing });
+}
+
+async function handleWatchlistRemove(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  if (!watchlist.includes(code)) {
+    return sendJson(res, 200, { codes: watchlist, removed: [] });
+  }
+  watchlist = watchlist.filter((item) => item !== code);
+  await saveWatchlist();
+  sendJson(res, 200, { codes: watchlist, removed: [code] });
+}
+
+async function handleApi(req, res, url, pathname) {
+  if (pathname === '/api/health') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return sendJson(res, 200, {
+      ok: true,
+      dataSource: 'tiantian-direct',
+      upstream: Object.keys(UPSTREAM_CALLS),
+      time: new Date().toISOString(),
+    });
+  }
+
+  if (pathname === '/api/funds') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleFunds(req, res, url);
+  }
+
+  const growthMatch = /^\/api\/funds\/([^/]+)\/growth$/.exec(pathname);
+  if (growthMatch) {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleFundGrowthHistory(req, res, url, growthMatch[1]);
+  }
+
+  if (pathname === '/api/search') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleSearch(req, res, url);
+  }
+
+  if (pathname === '/api/watchlist') {
+    if (req.method === 'GET') {
+      return sendJson(res, 200, { codes: watchlist, max: MAX_WATCHLIST });
+    }
+    if (req.method === 'POST') return handleWatchlistAdd(req, res);
+    throw new HttpError(405, '不支持的请求方法');
+  }
+
+  const match = /^\/api\/watchlist\/([^/]+)$/.exec(pathname);
+  if (match) {
+    if (req.method !== 'DELETE') throw new HttpError(405, '不支持的请求方法');
+    return handleWatchlistRemove(req, res, match[1]);
+  }
+
+  throw new HttpError(404, '接口不存在');
+}
+
+// ---------------------------------------------------------------------------
+// 静态资源
+// ---------------------------------------------------------------------------
+
+async function serveStatic(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    throw new HttpError(405, '不支持的请求方法');
+  }
+
+  // pathname 已由 handleRequest 解码一次，这里不再重复解码
+  if (pathname.includes('\0')) throw new HttpError(400, '无效的路径');
+
+  let filePath = path.resolve(PUBLIC_DIR, `.${pathname === '/' ? '/index.html' : pathname}`);
+  if (filePath !== PUBLIC_DIR && !filePath.startsWith(`${PUBLIC_DIR}${path.sep}`)) {
+    throw new HttpError(403, '禁止访问');
+  }
+
+  let stat;
+  try {
+    stat = await fsp.stat(filePath);
+  } catch {
+    throw new HttpError(404, '页面不存在');
+  }
+  if (stat.isDirectory()) {
+    filePath = path.join(filePath, 'index.html');
+    try {
+      stat = await fsp.stat(filePath);
+    } catch {
+      throw new HttpError(404, '页面不存在');
+    }
+  }
+
+  const type = MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, {
+    ...SECURITY_HEADERS,
+    'Content-Type': type,
+    'Content-Length': stat.size,
+    'Cache-Control': 'no-store',
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  fs.createReadStream(filePath)
+    .on('error', (err) => {
+      logError('读取静态文件失败', filePath, err);
+      res.destroy(err);
+    })
+    .pipe(res);
+}
+
+async function handleRequest(req, res) {
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  } catch {
+    throw new HttpError(400, '无效的请求地址');
+  }
+
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    throw new HttpError(400, '无效的路径');
+  }
+
+  if (pathname.startsWith('/api/')) {
+    await handleApi(req, res, url, pathname);
+    return;
+  }
+  await serveStatic(req, res, pathname);
+}
+
+function createServer() {
+  const server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status >= 500) logError('请求处理失败', req.method, req.url, err);
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      sendJson(res, status, {
+        error: status >= 500 ? '服务器内部错误' : err.message,
+      });
+    });
+  });
+  server.requestTimeout = 120000;
+  server.headersTimeout = 30000;
+  return server;
+}
+
+async function start() {
+  await loadWatchlist();
+  const server = createServer();
+  server.listen(PORT, HOST, () => {
+    console.log(`基金数据看板已启动：http://${HOST}:${PORT}`);
+    console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 4 个数据接口，无需先启动 3000 端口）');
+    console.log(`自选基金 ${watchlist.length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`);
+  });
+  const shutdown = (signal) => {
+    console.log(`\n收到 ${signal}，正在关闭…`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  return server;
+}
+
+if (require.main === module) {
+  start().catch((err) => {
+    logError('启动失败', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { createServer, start, fetchUpstream, fetchFundRow, DEFAULT_CODES };

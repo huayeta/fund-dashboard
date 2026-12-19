@@ -1,0 +1,5 @@
+node_modules/
+data/cache/
+data/watchlist.json
+*.log
+.DS_Store
