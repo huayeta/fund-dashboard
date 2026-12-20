@@ -5,6 +5,7 @@
     rows: [],
     sort: { key: null, direction: 1 },
     filter: '',
+    category: 'all',
     suggestions: [],
     activeSuggestion: -1,
     loading: false,
@@ -37,6 +38,7 @@
     filterForm: document.getElementById('filterForm'),
     filterInput: document.getElementById('fundFilter'),
     clearFilter: document.getElementById('clearFilter'),
+    categoryFilters: document.getElementById('categoryFilters'),
     growthDialog: document.getElementById('growthDialog'),
     growthDialogTitle: document.getElementById('growthDialogTitle'),
     growthDialogMeta: document.getElementById('growthDialogMeta'),
@@ -49,6 +51,23 @@
     growthLoadMore: document.getElementById('growthLoadMore'),
     growthLoadMessage: document.getElementById('growthLoadMessage'),
     growthDialogNote: document.getElementById('growthDialogNote'),
+    tradePreview: document.getElementById('tradePreview'),
+    tradeDialog: document.getElementById('tradeDialog'),
+    tradeDialogTitle: document.getElementById('tradeDialogTitle'),
+    tradeDialogMeta: document.getElementById('tradeDialogMeta'),
+    tradeDialogBody: document.getElementById('tradeDialogBody'),
+    tradeDialogClose: document.getElementById('tradeDialogClose'),
+    holdingsDialog: document.getElementById('holdingsDialog'),
+    holdingsDialogTitle: document.getElementById('holdingsDialogTitle'),
+    holdingsDialogMeta: document.getElementById('holdingsDialogMeta'),
+    holdingsDialogBody: document.getElementById('holdingsDialogBody'),
+    holdingsDialogClose: document.getElementById('holdingsDialogClose'),
+    valuationDialog: document.getElementById('valuationDialog'),
+    valuationDialogTitle: document.getElementById('valuationDialogTitle'),
+    valuationDialogMeta: document.getElementById('valuationDialogMeta'),
+    valuationDialogClose: document.getElementById('valuationDialogClose'),
+    valuationChart: document.getElementById('valuationChart'),
+    valuationChartStatus: document.getElementById('valuationChartStatus'),
     table: document.getElementById('fundTable'),
     tbody: document.getElementById('fundBody'),
     tableSub: document.getElementById('tableSub'),
@@ -58,6 +77,13 @@
   // ---------------------------------------------------------------------------
   // 小工具
   // ---------------------------------------------------------------------------
+
+  const CATEGORY_LABELS = Object.freeze({
+    all: '全部',
+    qdii: 'QDII',
+    stock: '股基',
+    bond: '债基',
+  });
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -87,6 +113,80 @@
   function formatPlain(value, digits = 2) {
     if (!isNum(value)) return '—';
     return value.toFixed(digits);
+  }
+
+  function formatMoneyShort(value) {
+    if (!isNum(value)) return '—';
+    const trim = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, ''));
+    if (value >= 1e8) return `${trim(value / 1e8)}亿`;
+    if (value >= 1e4) return `${trim(value / 1e4)}万`;
+    return `${Math.round(value).toLocaleString('zh-CN')}元`;
+  }
+
+  function formatValuationTime(valuation) {
+    const date = String(valuation?.date || '').trim();
+    const time = String(valuation?.time || '').trim();
+    const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    const timeMatch = /^(\d{1,2}):(\d{2})/.exec(time);
+    const hourMinute = timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '';
+    if (dateMatch && hourMinute) return `${dateMatch[2]}-${dateMatch[3]} ${hourMinute}`;
+    return hourMinute || time || date || '—';
+  }
+
+  function feePercentValues(fees) {
+    if (!Array.isArray(fees)) return [];
+    return fees
+      .map((fee) => {
+        const match = /(-?\d+(?:\.\d+)?)\s*%/.exec(String(fee?.rate || ''));
+        return match ? Number(match[1]) : null;
+      })
+      .filter(isNum);
+  }
+
+  function redemptionFeeBadge(trade) {
+    const fees = Array.isArray(trade?.redemption?.fees) ? trade.redemption.fees : [];
+    const zeroFee = fees.find((fee) => {
+      const values = feePercentValues([fee]);
+      return values.length > 0 && values[0] === 0;
+    });
+    if (zeroFee) {
+      const condition = String(zeroFee.condition || '');
+      const dayMatches = [...condition.matchAll(/(\d+)\s*天/g)]
+        .map((match) => Number(match[1]))
+        .filter(isNum);
+      if (dayMatches.length) return `${Math.max(...dayMatches)}天免`;
+      return fees.length > 1 ? '通常免赎回费' : '免赎回费';
+    }
+    const values = feePercentValues(fees);
+    if (!values.length) {
+      return fees.length && fees[0].rate ? `卖出费 ${fees[0].rate}` : '赎回费 —';
+    }
+    return `最低 ${Math.min(...values).toFixed(2)}%`;
+  }
+
+  function purchaseLimitSummary(trade) {
+    const purchase = trade?.purchase;
+    if (!purchase) return '限购 —';
+    const status = String(purchase.status || '');
+    if (/暂停/.test(status)) return '暂停申购';
+    if (isNum(purchase.maxDailyAmount) && purchase.maxDailyAmount > 0) {
+      return `限购 ${formatMoneyShort(purchase.maxDailyAmount)}/日`;
+    }
+    return status || '限购 —';
+  }
+
+  function purchaseBadgeClass(trade) {
+    const purchase = trade?.purchase;
+    if (!purchase) return '';
+    const status = String(purchase.status || '');
+    if (
+      (isNum(purchase.maxDailyAmount) && purchase.maxDailyAmount > 0) ||
+      /限/.test(status)
+    ) {
+      return ' is-limited';
+    }
+    if (/暂停/.test(status)) return ' is-paused';
+    return '';
   }
 
   function trend(value) {
@@ -154,7 +254,7 @@
       .filter(Boolean);
   }
 
-  function getFilteredRows() {
+  function getKeywordFilteredRows() {
     const tokens = filterTokens();
     if (!tokens.length) return state.rows.slice();
     return state.rows.filter((row) => {
@@ -166,10 +266,36 @@
     });
   }
 
+  function categoryOf(row) {
+    if (typeof FundRanking === 'object' && FundRanking && typeof FundRanking.categoryOfRow === 'function') {
+      return FundRanking.categoryOfRow(row);
+    }
+    if (row.category === 'qdii' || row.category === 'stock' || row.category === 'bond') {
+      return row.category;
+    }
+    // 兼容旧版接口或异常行：按同一规则由类型与资产配置重新判断。
+    if (/QDII/i.test(String(row.type || ''))) return 'qdii';
+    const stock = row.allocation ? row.allocation.stock : null;
+    return isNum(stock) && stock > 0 ? 'stock' : 'bond';
+  }
+
+  function getFilteredRows() {
+    const rows = getKeywordFilteredRows();
+    if (state.category === 'all') return rows;
+    return rows.filter((row) => categoryOf(row) === state.category);
+  }
+
+  function hasActiveFilters() {
+    return Boolean(filterTokens().length) || state.category !== 'all';
+  }
+
   function sortValue(row, key) {
     if (key === 'code') return row.code || '';
     if (key === 'name') return row.name || '';
     if (key === 'dayGrowth') return isNum(row.dayGrowth) ? row.dayGrowth : null;
+    if (key === 'valuationChangePct') {
+      return isNum(row.sinaValuation?.changePct) ? row.sinaValuation.changePct : null;
+    }
     const value = row.growth ? row.growth[key] : null;
     return isNum(value) ? value : null;
   }
@@ -211,21 +337,31 @@
   function updateTableSub(rows) {
     const total = state.rows.length;
     const query = state.filter.trim();
+    const categoryLabel = state.category === 'all' ? '' : CATEGORY_LABELS[state.category];
+    const activeFilters = hasActiveFilters();
     if (!total) {
       els.tableSub.textContent = '暂无自选基金';
       return;
     }
     if (!rows.length) {
-      els.tableSub.textContent = query
-        ? `没有匹配“${query}”的基金 · 共 ${total} 只自选`
+      const conditions = [
+        categoryLabel ? `${categoryLabel}分类` : '',
+        query ? `搜索“${query}”` : '',
+      ].filter(Boolean);
+      els.tableSub.textContent = conditions.length
+        ? `${conditions.join('和')}下没有匹配的基金 · 共 ${total} 只自选`
         : '暂无自选基金';
       return;
     }
-    const parts = [query ? `匹配 ${rows.length} / ${total} 只基金` : `共 ${total} 只基金`];
+    const scope = [categoryLabel, query ? `搜索“${query}”` : ''].filter(Boolean).join(' · ');
+    const parts = [
+      activeFilters
+        ? `${scope ? `${scope} · ` : ''}匹配 ${rows.length} / ${total} 只基金`
+        : `共 ${total} 只基金`,
+    ];
     const unavailable = rows.filter((row) => row.available === false).length;
     if (unavailable) parts.push(`${unavailable} 只数据异常`);
     if (state.lastUpdated) parts.push(`数据时间 ${formatShortStamp(state.lastUpdated)}`);
-    if (query) parts.push(`搜索“${query}”`);
     parts.push('点击带箭头的表头可排序');
     if (els.wrapper.scrollWidth > els.wrapper.clientWidth + 1) {
       parts.push('可左右滑动查看全部列');
@@ -241,15 +377,39 @@
     if (isNum(value)) {
       if (options.hint) tips.push(options.hint);
       if (options.source === 'official') {
-        tips.push(isNum(options.rank) ? `官方区间涨幅；同类排名 ${options.rank}` : '官方区间涨幅');
+        tips.push('官方区间涨幅');
       } else if (options.source === 'calc') {
         tips.push('按历史净值计算（非官方区间）');
+      }
+      if (options.ranking) {
+        tips.push(
+          `${options.ranking.categoryLabel}分类涨幅排名第 ${options.ranking.rank} 名 / 共 ${options.ranking.total} 只（当前自选内）`,
+        );
       }
     } else {
       tips.push(options.emptyHint || '暂无数据');
     }
     span.title = tips.join('；');
-    td.append(span);
+    const wrap = el('span', 'growth-value');
+    wrap.append(span);
+    if (isNum(value) && options.ranking) {
+      const rankEl = el(
+        'span',
+        'growth-rank',
+        `${options.ranking.rank}/${options.ranking.total}`,
+      );
+      rankEl.title = `${label} · ${options.ranking.categoryLabel}分类涨幅第 ${options.ranking.rank} 名，共 ${options.ranking.total} 只基金（按当前自选计算）`;
+      rankEl.setAttribute('aria-hidden', 'true');
+      wrap.append(
+        rankEl,
+        el(
+          'span',
+          'visually-hidden',
+          `${label}在${options.ranking.categoryLabel}分类中排名第 ${options.ranking.rank} 名，共 ${options.ranking.total} 只。`,
+        ),
+      );
+    }
+    td.append(wrap);
     return td;
   }
 
@@ -309,32 +469,75 @@
     return td;
   }
 
-  function makeBondAllocationCell(bond) {
+  function makeValuationCell(row) {
+    const td = el('td', 'col-valuation');
+    td.dataset.label = '新浪估值';
+    const valuation = row.sinaValuation;
+    if (!valuation || !isNum(valuation.changePct)) {
+      td.append(el('span', 'na', '暂无估值'));
+      return td;
+    }
+
+    const button = el('button', 'valuation-summary');
+    button.type = 'button';
+    button.dataset.valuationCode = row.code;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'valuationDialog');
+    const pctText = formatPercent(valuation.changePct);
+    const timeText = formatValuationTime(valuation);
+    button.setAttribute(
+      'aria-label',
+      `${pctText} ${timeText}，新浪估值，点击查看 ${row.name || row.code} 的新浪估值走势图`,
+    );
+    button.title = `新浪估值 ${pctText} · 估值时间 ${timeText}${valuation.deviation ? ` · 估值偏差 ${valuation.deviation}` : ''}`;
+    button.append(
+      el('span', `pct ${trend(valuation.changePct)}`, pctText),
+      el('span', 'valuation-time', timeText),
+    );
+    td.append(button);
+    return td;
+  }
+
+  function makeBondAllocationCell(bond, row) {
     const td = el('td', 'col-bond');
     td.dataset.label = '券种分类';
-    if (!bond) {
-      td.append(el('span', 'na', '暂无数据'));
-      return td;
-    }
+    const items = bond
+      ? [
+          ['interestRate', '利率债'],
+          ['credit', '信用债'],
+          ['convertible', '可转债'],
+          ['other', '其他'],
+        ].filter(([key]) => isNum(bond[key]) && bond[key] > 0)
+      : [];
+    const button = el('button', 'bond-summary');
+    button.type = 'button';
+    button.dataset.holdingsCode = row.code;
+    button.title = '查看重仓股票与重仓债券';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'holdingsDialog');
+    const visibleText = items.length
+      ? items.map(([key, label]) => `${label} ${formatUnsignedPercent(bond[key])}`).join('，')
+      : '暂无数据';
+    button.setAttribute(
+      'aria-label',
+      `${visibleText}，查看重仓股票与重仓债券：${row.name || row.code}`,
+    );
 
-    const list = el('div', 'kv-list');
-    const items = [
-      ['interestRate', '利率债'],
-      ['credit', '信用债'],
-      ['convertible', '可转债'],
-      ['other', '其他'],
-    ].filter(([key]) => isNum(bond[key]) && bond[key] > 0);
-
-    if (!items.length) {
-      td.append(el('span', 'na', '暂无数据'));
-      return td;
+    if (items.length) {
+      const list = el('div', 'kv-list');
+      for (const [key, label] of items) {
+        const item = el('div', 'kv-row');
+        item.append(
+          el('span', 'kv-key', label),
+          el('span', 'kv-val', formatUnsignedPercent(bond[key])),
+        );
+        list.append(item);
+      }
+      button.append(list);
+    } else {
+      button.append(el('span', 'na', '暂无数据'));
     }
-    for (const [key, label] of items) {
-      const row = el('div', 'kv-row');
-      row.append(el('span', 'kv-key', label), el('span', 'kv-val', formatUnsignedPercent(bond[key])));
-      list.append(row);
-    }
-    td.append(list);
+    td.append(button);
     return td;
   }
 
@@ -410,7 +613,7 @@
     return td;
   }
 
-  function buildRowElement(row) {
+  function buildRowElement(row, ranking) {
     const tr = el('tr');
     if (!row.available) tr.classList.add('is-unavailable');
 
@@ -448,64 +651,95 @@
       nameTd.append(sub);
     }
     tr.append(nameTd);
+    tr.append(makeValuationCell(row));
 
     const growth = row.growth || {};
     const growthSource = row.growthSource || {};
-    const growthRank = row.growthRank || {};
     const moneyHint = row.isMoneyFund ? '货币基金暂不展示该涨跌幅口径' : undefined;
+    const metricRanks = ranking?.metrics || {};
 
     tr.append(
       makeGrowthCell('日涨幅', row.dayGrowth, {
         hint: '最新净值日相对上一净值日的涨跌幅',
         emptyHint: moneyHint || '暂无数据',
+        ranking: metricRanks.dayGrowth,
       }),
       makeGrowthCell('近3天', growth.d3, {
         hint: '最近 3 个交易日累计涨幅（按日涨跌幅复利）',
         source: growthSource.d3,
         emptyHint: moneyHint || '历史净值不足以覆盖最近 3 个交易日',
+        ranking: metricRanks.d3,
       }),
       makeGrowthCell('近1周', growth.w1, {
         hint: '最近 5 个交易日累计涨幅（按日涨跌幅复利）',
         source: growthSource.w1,
         emptyHint: moneyHint || '历史净值不足以覆盖最近 5 个交易日',
+        ranking: metricRanks.w1,
       }),
       makeGrowthCell('近2周', growth.w2, {
         hint: '最近 10 个交易日累计涨幅（按日涨跌幅复利）',
         source: growthSource.w2,
         emptyHint: moneyHint || '历史净值不足以覆盖最近 10 个交易日',
+        ranking: metricRanks.w2,
       }),
       makeGrowthCell('近1月', growth.m1, {
         hint: row.isMoneyFund
           ? '货币基金沿用官方近 1 月涨幅'
           : '最近 20 个交易日累计涨幅（按日涨跌幅复利）',
         source: growthSource.m1,
-        rank: growthRank.m1,
         emptyHint: row.isMoneyFund ? '暂无官方近 1 月数据' : '历史净值不足以覆盖最近 20 个交易日',
+        ranking: metricRanks.m1,
       }),
       makeGrowthCell('近3月', growth.m3, {
         hint: '近 3 月涨幅',
         source: growthSource.m3,
-        rank: growthRank.m3,
+        ranking: metricRanks.m3,
       }),
       makeGrowthCell('近6月', growth.m6, {
         hint: '近 6 月涨幅',
         source: growthSource.m6,
-        rank: growthRank.m6,
+        ranking: metricRanks.m6,
       }),
       makeGrowthCell('近1年', growth.y1, {
         hint: '近 1 年涨幅',
         source: growthSource.y1,
-        rank: growthRank.y1,
+        ranking: metricRanks.y1,
       }),
     );
 
     tr.append(makeAllocationCell(row.allocation));
-    tr.append(makeBondAllocationCell(row.bondAllocation));
+    tr.append(makeBondAllocationCell(row.bondAllocation, row));
 
     const navTd = el('td', 'col-navdate', row.navDate || '—');
     navTd.dataset.label = '净值日期';
     if (!row.navDate) navTd.classList.add('na');
     tr.append(navTd);
+
+    const tradeTd = el('td', 'col-trade');
+    tradeTd.dataset.label = '卖出费 / 限购';
+    if (row.trade) {
+      const tradeBtn = el('button', 'trade-summary');
+      const feeBadge = redemptionFeeBadge(row.trade);
+      const purchaseBadge = purchaseLimitSummary(row.trade);
+      tradeBtn.type = 'button';
+      tradeBtn.dataset.tradeCode = row.code;
+      tradeBtn.setAttribute('aria-haspopup', 'dialog');
+      tradeBtn.setAttribute('aria-controls', 'tradeDialog');
+      tradeBtn.setAttribute('aria-describedby', 'tradePreview');
+      tradeBtn.setAttribute(
+        'aria-label',
+        `${feeBadge} ${purchaseBadge}，点击查看完整交易规则：${row.name || row.code}`,
+      );
+      tradeBtn.append(
+        el('span', 'trade-fee', feeBadge),
+        el('span', `trade-limit${purchaseBadgeClass(row.trade)}`, purchaseBadge),
+      );
+      tradeTd.append(tradeBtn);
+    } else {
+      tradeTd.classList.add('na');
+      tradeTd.textContent = '—';
+    }
+    tr.append(tradeTd);
 
     tr.append(makeHighlightCell(row.highlight));
 
@@ -527,7 +761,7 @@
   function makeStateRow(badge, title, description, action) {
     const tr = el('tr', 'state-row');
     const td = el('td');
-    td.colSpan = 15;
+    td.colSpan = 17;
     const box = el('div', 'empty-state');
     const icon = el('span', 'empty-badge', badge);
     icon.setAttribute('aria-hidden', 'true');
@@ -544,11 +778,12 @@
   }
 
   function renderSkeleton(rowCount = 6) {
+    hideTradePreview();
     const frag = document.createDocumentFragment();
     for (let i = 0; i < rowCount; i++) {
       const tr = el('tr', 'skeleton-row');
       const td = el('td');
-      td.colSpan = 15;
+      td.colSpan = 17;
       const cells = el('div', 'skeleton-cells');
       for (let j = 0; j < 8; j++) cells.append(el('span', 'skeleton-bar'));
       td.append(cells);
@@ -556,6 +791,33 @@
       frag.append(tr);
     }
     els.tbody.replaceChildren(frag);
+  }
+
+  function renderCategoryFilters() {
+    const counts = { all: 0, qdii: 0, stock: 0, bond: 0 };
+    for (const row of getKeywordFilteredRows()) {
+      counts[categoryOf(row)] += 1;
+      counts.all += 1;
+    }
+    for (const button of els.categoryFilters.querySelectorAll('button[data-category]')) {
+      const category = button.dataset.category;
+      const label = CATEGORY_LABELS[category];
+      const count = counts[category] || 0;
+      button.setAttribute('aria-pressed', String(state.category === category));
+      button.setAttribute('aria-label', `${label}，${count} 只基金`);
+      const countEl = button.querySelector('.category-count');
+      if (countEl) countEl.textContent = String(count);
+    }
+  }
+
+  function setCategory(category) {
+    if (!Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, category)) return;
+    if (state.category === category) return;
+    state.category = category;
+    renderTable();
+    renderSummary();
+    const activeButton = els.categoryFilters.querySelector(`button[data-category="${category}"]`);
+    if (activeButton) activeButton.focus();
   }
 
   function applyFilter(value) {
@@ -571,19 +833,50 @@
     els.filterInput.focus();
   }
 
+  function clearAllFilters() {
+    els.filterInput.value = '';
+    state.filter = '';
+    state.category = 'all';
+    els.clearFilter.hidden = true;
+    renderTable();
+    renderSummary();
+    els.filterInput.focus();
+  }
+
   function renderTable() {
+    hideTradePreview();
+    renderCategoryFilters();
     const rows = getSortedRows();
     els.tbody.replaceChildren();
     updateSortIndicators();
     if (!rows.length) {
       const query = state.filter.trim();
-      if (state.rows.length && query) {
+      const categoryLabel = state.category === 'all' ? '' : CATEGORY_LABELS[state.category];
+      if (state.rows.length && query && categoryLabel) {
+        els.tbody.append(
+          makeStateRow(
+            '⌕',
+            '没有匹配的基金',
+            `没有找到同时属于“${categoryLabel}”分类且匹配搜索“${query}”的自选基金，可以更换分类或修改搜索内容。`,
+            { label: '清除搜索和分类', onClick: clearAllFilters },
+          ),
+        );
+      } else if (state.rows.length && query) {
         els.tbody.append(
           makeStateRow(
             '⌕',
             '没有匹配的基金',
             `没有找到与“${query}”匹配的自选基金，可以尝试代码、名称、类型或基金公司。`,
             { label: '清除搜索', onClick: clearFilter },
+          ),
+        );
+      } else if (state.rows.length && categoryLabel) {
+        els.tbody.append(
+          makeStateRow(
+            '⌕',
+            `“${categoryLabel}”分类下暂无基金`,
+            '当前分类下没有自选基金，可以切换到“全部”查看其他基金或继续添加。',
+            { label: '查看全部基金', onClick: () => setCategory('all') },
           ),
         );
       } else {
@@ -597,7 +890,11 @@
       }
     } else {
       const frag = document.createDocumentFragment();
-      for (const row of rows) frag.append(buildRowElement(row));
+      const rankings =
+        typeof FundRanking === 'object' && FundRanking
+          ? FundRanking.computeGrowthRanks(state.rows)
+          : new Map();
+      for (const row of rows) frag.append(buildRowElement(row, rankings.get(row.code)));
       els.tbody.append(frag);
     }
     updateTableSub(rows);
@@ -608,7 +905,7 @@
     const rows = getFilteredRows();
     const total = state.rows.length;
     if (!rows.length) {
-      if (total && filterTokens().length) {
+      if (total && hasActiveFilters()) {
         els.summaryChips.append(el('span', 'chip', `匹配 0 / 共 ${total} 只`));
       }
       return;
@@ -776,6 +1073,521 @@
       g.loading = false;
       if (state.growth === g) updateGrowthMoreUi();
     }
+  }
+
+  function addTradeFact(list, label, value) {
+    const item = el('div', 'trade-fact');
+    item.append(el('dt', null, label), el('dd', null, value));
+    list.append(item);
+  }
+
+  function renderTradeDialog(row) {
+    const trade = row.trade;
+    const body = els.tradeDialogBody;
+    body.replaceChildren();
+    if (!trade) {
+      body.append(el('p', 'trade-empty', '暂无该基金的交易规则数据。'));
+      return;
+    }
+
+    const grid = el('div', 'trade-dialog-grid');
+
+    const redemption = el('section', 'trade-section');
+    const redemptionHead = el('div', 'trade-section-head');
+    redemptionHead.append(
+      el('h3', null, '卖出赎回费'),
+      el('span', 'trade-status', trade.redemption?.status || '状态未知'),
+    );
+    redemption.append(
+      redemptionHead,
+      el('p', 'trade-section-sub', '按持有期限分档，卖出时从赎回金额中扣除。'),
+    );
+
+    const fees = Array.isArray(trade.redemption?.fees) ? trade.redemption.fees : [];
+    const normalFees = fees.filter((fee) => String(fee.condition || '').length <= 60);
+    const specialFees = fees.filter((fee) => String(fee.condition || '').length > 60);
+    if (normalFees.length) {
+      const list = el('dl', 'fee-list');
+      for (const fee of normalFees) {
+        const item = el('div', 'fee-row');
+        item.append(
+          el('dt', null, fee.condition || '赎回费率'),
+          el('dd', null, fee.rate || '—'),
+        );
+        list.append(item);
+      }
+      redemption.append(list);
+    }
+    for (const fee of specialFees) {
+      const box = el('div', 'fee-special');
+      const head = el('div', 'fee-special-head');
+      head.append(el('span', null, '特殊情形'), el('strong', null, fee.rate || '—'));
+      box.append(head, el('p', null, fee.condition));
+      redemption.append(box);
+    }
+    if (!fees.length) {
+      redemption.append(el('p', 'trade-empty', '暂无赎回费档位数据。'));
+    }
+    grid.append(redemption);
+
+    const purchase = trade.purchase;
+    const purchaseSection = el('section', 'trade-section');
+    const purchaseHead = el('div', 'trade-section-head');
+    const purchaseStatus = purchase?.status || '状态未知';
+    purchaseHead.append(
+      el('h3', null, '申购限购'),
+      el('span', 'trade-status', purchaseStatus),
+    );
+    purchaseSection.append(
+      purchaseHead,
+      el('p', 'trade-section-sub', '限购金额通常按单个销售账户单日累计计算。'),
+    );
+
+    const facts = el('dl', 'trade-facts');
+    addTradeFact(facts, '申购状态', purchaseStatus);
+    addTradeFact(
+      facts,
+      '单日累计上限',
+      isNum(purchase?.maxDailyAmount) && purchase.maxDailyAmount > 0
+        ? formatMoneyShort(purchase.maxDailyAmount)
+        : '未提供',
+    );
+    purchaseSection.append(facts);
+    if (purchase?.notice) {
+      purchaseSection.append(el('p', 'trade-purchase-note', purchase.notice));
+    }
+    grid.append(purchaseSection);
+
+    body.append(grid);
+  }
+
+  let previewAnchor = null;
+  let previewHideTimer = null;
+  let previewSuppressed = null;
+  let touchPreviewSuppressed = false;
+  let stockQuoteSeq = 0;
+  let stockQuoteController = null;
+
+  function cancelTradePreviewHide() {
+    if (previewHideTimer !== null) {
+      window.clearTimeout(previewHideTimer);
+      previewHideTimer = null;
+    }
+  }
+
+  function hideTradePreview() {
+    cancelTradePreviewHide();
+    previewAnchor = null;
+    if (!els.tradePreview) return;
+    els.tradePreview.hidden = true;
+    els.tradePreview.style.visibility = '';
+    els.tradePreview.style.left = '';
+    els.tradePreview.style.top = '';
+  }
+
+  function renderTradePreview(row) {
+    const trade = row.trade;
+    const preview = els.tradePreview;
+    preview.replaceChildren();
+    if (!trade) {
+      preview.append(el('p', 'trade-preview-empty', '暂无该基金的交易规则数据。'));
+      return;
+    }
+
+    const head = el('div', 'trade-preview-head');
+    head.append(
+      el('span', 'trade-preview-title', '卖出赎回费'),
+      el('span', 'trade-preview-status', trade.redemption?.status || '状态未知'),
+    );
+    preview.append(head);
+
+    const fees = Array.isArray(trade.redemption?.fees) ? trade.redemption.fees : [];
+    const normalFees = fees.filter((fee) => String(fee.condition || '').length <= 60);
+    const specialFees = fees.filter((fee) => String(fee.condition || '').length > 60);
+    if (normalFees.length) {
+      const list = el('dl', 'trade-preview-fees');
+      for (const fee of normalFees) {
+        const item = el('div', 'trade-preview-row');
+        item.append(
+          el('dt', null, fee.condition || '赎回费率'),
+          el('dd', null, fee.rate || '—'),
+        );
+        list.append(item);
+      }
+      preview.append(list);
+    } else if (!specialFees.length) {
+      preview.append(el('p', 'trade-preview-empty', '暂无赎回费档位数据。'));
+    }
+    if (specialFees.length) {
+      const rates = specialFees.map((fee) => fee.rate).filter(Boolean).join(' / ') || '—';
+      preview.append(
+        el(
+          'p',
+          'trade-preview-special',
+          `特殊情形另有 ${rates} 强制赎回费，点击标签查看完整条款。`,
+        ),
+      );
+    }
+
+    const purchase = trade.purchase;
+    const bits = [];
+    if (purchase?.status) bits.push(purchase.status);
+    if (isNum(purchase?.maxDailyAmount) && purchase.maxDailyAmount > 0) {
+      bits.push(`单日累计上限 ${formatMoneyShort(purchase.maxDailyAmount)}`);
+    }
+    const purchaseRow = el('div', 'trade-preview-purchase');
+    purchaseRow.append(
+      el('span', 'trade-preview-purchase-label', '申购'),
+      el('span', null, bits.join(' · ') || '状态未提供'),
+    );
+    preview.append(
+      purchaseRow,
+      el('p', 'trade-preview-hint', '点击标签查看完整交易规则与公告'),
+    );
+  }
+
+  function positionTradePreview(button) {
+    const preview = els.tradePreview;
+    const trigger = button.getBoundingClientRect();
+    const margin = 8;
+    const gap = 8;
+    preview.style.visibility = 'hidden';
+    preview.style.left = '0px';
+    preview.style.top = '0px';
+    const box = preview.getBoundingClientRect();
+    let top = trigger.top + trigger.height / 2 - box.height / 2;
+    let left = trigger.left - box.width - gap;
+    if (left < margin) {
+      const rightSide = trigger.right + gap;
+      if (rightSide + box.width <= window.innerWidth - margin) {
+        left = rightSide;
+      } else {
+        left = trigger.left + trigger.width / 2 - box.width / 2;
+        top = trigger.bottom + gap;
+        if (top + box.height > window.innerHeight - margin) {
+          top = trigger.top - box.height - gap;
+        }
+      }
+    }
+    left = Math.min(
+      Math.max(margin, left),
+      Math.max(margin, window.innerWidth - box.width - margin),
+    );
+    top = Math.min(
+      Math.max(margin, top),
+      Math.max(margin, window.innerHeight - box.height - margin),
+    );
+    preview.style.left = `${Math.round(left)}px`;
+    preview.style.top = `${Math.round(top)}px`;
+    preview.style.visibility = 'visible';
+  }
+
+  function showTradePreview(button) {
+    if (!button || els.tradeDialog.open || previewSuppressed === button) return;
+    const row = state.rows.find((item) => item.code === button.dataset.tradeCode);
+    if (!row || !row.trade) return;
+    cancelTradePreviewHide();
+    if (previewAnchor === button && !els.tradePreview.hidden) return;
+    previewSuppressed = null;
+    renderTradePreview(row);
+    previewAnchor = button;
+    els.tradePreview.hidden = false;
+    positionTradePreview(button);
+  }
+
+  function scheduleTradePreviewHide() {
+    cancelTradePreviewHide();
+    previewHideTimer = window.setTimeout(() => {
+      previewHideTimer = null;
+      const overButton = Boolean(previewAnchor && previewAnchor.matches(':hover'));
+      const overPreview = els.tradePreview.matches(':hover');
+      const focused = Boolean(previewAnchor && previewAnchor.matches(':focus-visible'));
+      if (!overButton && !overPreview && !focused) hideTradePreview();
+    }, 180);
+  }
+
+  function dismissTradePreview() {
+    if (!previewAnchor) return;
+    previewSuppressed = previewAnchor;
+    hideTradePreview();
+  }
+
+  function handleTradePreviewScroll() {
+    if (!previewAnchor) return;
+    if (previewAnchor.matches(':hover') || previewAnchor.matches(':focus-visible')) {
+      const rect = previewAnchor.getBoundingClientRect();
+      if (
+        rect.bottom > 0 &&
+        rect.top < window.innerHeight &&
+        rect.right > 0 &&
+        rect.left < window.innerWidth
+      ) {
+        positionTradePreview(previewAnchor);
+        return;
+      }
+    }
+    hideTradePreview();
+  }
+
+  function showTradeDialog(code) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    if (!row || !row.trade) return;
+    els.tradeDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    els.tradeDialogMeta.textContent = [row.code, row.type, row.company]
+      .filter(Boolean)
+      .join(' · ');
+    renderTradeDialog(row);
+    if (!els.tradeDialog.open) els.tradeDialog.showModal();
+  }
+
+  function formatHoldingChange(item) {
+    const type = item.changeType || '';
+    if (isNum(item.change)) {
+      const value = `${item.change > 0 ? '+' : ''}${item.change.toFixed(2)}`;
+      return type ? `${type} ${value}` : value;
+    }
+    return type || '—';
+  }
+
+  function makeHoldingsList(items, kind) {
+    const list = el('ul', 'holdings-list');
+    const showRating = kind === 'bonds' && items.some((item) => item.rating);
+    items.forEach((item, index) => {
+      const entry = el('li', 'holding-item');
+      const head = el('div', 'holding-head');
+      const name = el('strong', 'holding-name', item.name || item.code || '未知');
+      head.append(el('span', 'holding-rank', String(index + 1)), name);
+      if (item.name && item.code) head.append(el('span', 'holding-code', item.code));
+      const tag = kind === 'stocks' ? item.industry : item.type;
+      if (tag) head.append(el('span', 'holding-tag', tag));
+      if (kind === 'stocks') {
+        const quote = el(
+          'span',
+          item.code ? 'holding-quote is-loading' : 'holding-quote is-missing',
+          item.code ? '…' : '—',
+        );
+        quote.title = '实时涨跌';
+        if (item.code) quote.dataset.stockQuoteCode = item.code;
+        head.append(quote);
+      }
+
+      const metrics = el('dl', 'holding-metrics');
+      const addMetric = (label, value) => {
+        const metric = el('div', 'holding-metric');
+        metric.append(el('dt', null, label), el('dd', null, value));
+        metrics.append(metric);
+      };
+      addMetric('占净值比', formatUnsignedPercent(item.pct));
+      addMetric('较上期', formatHoldingChange(item));
+      if (kind === 'stocks') {
+        addMetric('持股数', isNum(item.shares) ? `${formatPlain(item.shares)} 万股` : '—');
+      } else if (showRating) {
+        addMetric('评级', item.rating || '—');
+      }
+      entry.append(head, metrics);
+      list.append(entry);
+    });
+    return list;
+  }
+
+  function makeHoldingsSection({ id, title, items, kind, totalPct, empty }) {
+    const section = el('section', 'holdings-section');
+    section.setAttribute('aria-labelledby', id);
+    const heading = el('h2', null, title);
+    heading.id = id;
+    const head = el('div', 'holdings-section-head');
+    const meta = el('div', 'holdings-section-meta');
+    if (items.length) {
+      meta.append(
+        el(
+          'span',
+          'holdings-total',
+          `合计占净值 ${isNum(totalPct) ? formatUnsignedPercent(totalPct) : '—'}`,
+        ),
+      );
+    }
+    meta.append(el('span', 'holdings-count', `${items.length} 只`));
+    head.append(heading, meta);
+    section.append(head);
+    if (kind === 'stocks' && items.length) {
+      const status = el('p', 'holdings-quote-status', '正在获取实时涨跌…');
+      status.dataset.holdingsQuoteStatus = '';
+      status.setAttribute('role', 'status');
+      status.setAttribute('aria-live', 'polite');
+      section.append(status);
+    }
+    if (items.length) section.append(makeHoldingsList(items, kind));
+    else section.append(el('p', 'holdings-empty', empty));
+    return section;
+  }
+
+  function setStockQuoteStatus(text, state) {
+    const status = els.holdingsDialogBody.querySelector('[data-holdings-quote-status]');
+    if (!status) return;
+    status.textContent = text;
+    status.classList.toggle('is-error', state === 'error');
+    status.classList.toggle('is-ready', state === 'ready');
+  }
+
+  function applyStockQuotes(quotes) {
+    const cells = els.holdingsDialogBody.querySelectorAll('[data-stock-quote-code]');
+    let missing = 0;
+    let time = null;
+    for (const cell of cells) {
+      const quote = quotes.get(cell.dataset.stockQuoteCode);
+      const rawPct = quote?.changePct;
+      const pct =
+        rawPct === null || rawPct === undefined || rawPct === '' ? NaN : Number(rawPct);
+      if (Number.isFinite(pct)) {
+        cell.textContent = formatPercent(pct);
+        cell.className = `holding-quote ${pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat'}`;
+        cell.title = [quote.time, quote.name].filter(Boolean).join(' · ') || '实时涨跌';
+        if (!time && quote.time) time = quote.time;
+      } else {
+        missing += 1;
+        cell.textContent = '—';
+        cell.className = 'holding-quote is-missing';
+        cell.title = '暂无实时行情';
+      }
+    }
+    return { missing, time };
+  }
+
+  async function loadStockQuotes(row) {
+    stockQuoteSeq += 1;
+    const seq = stockQuoteSeq;
+    if (stockQuoteController) stockQuoteController.abort();
+    stockQuoteController = null;
+
+    const stocks = Array.isArray(row?.holdings?.stocks) ? row.holdings.stocks : [];
+    const codes = [
+      ...new Set(stocks.map((stock) => stock.code).filter((code) => /^\d{5,6}$/.test(code || ''))),
+    ];
+    if (!codes.length) return;
+
+    const status = els.holdingsDialogBody.querySelector('[data-holdings-quote-status]');
+    if (status) setStockQuoteStatus('正在获取实时涨跌…', 'loading');
+    const controller = new AbortController();
+    stockQuoteController = controller;
+    const signal =
+      typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+        : controller.signal;
+    const query = new URLSearchParams({ codes: codes.join(',') }).toString();
+
+    try {
+      const response = await fetch(
+        `/api/stocks?${query}`,
+        {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+          signal,
+        },
+      );
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* 非 JSON 响应在下面统一报错 */
+      }
+      if (seq !== stockQuoteSeq || !els.holdingsDialog.open) return;
+      if (!response.ok) throw new Error(data?.error || `加载失败（HTTP ${response.status}）`);
+
+      const quotes = new Map();
+      for (const quote of Array.isArray(data?.quotes) ? data.quotes : []) {
+        if (quote && quote.code) quotes.set(String(quote.code), quote);
+      }
+      const info = applyStockQuotes(quotes);
+      if (info.missing) {
+        setStockQuoteStatus(
+          `实时涨跌已更新${info.time ? ` · ${info.time}` : ''}，${info.missing} 只股票暂无行情`,
+          'ready',
+        );
+      } else {
+        setStockQuoteStatus(
+          `实时涨跌已更新${info.time ? ` · ${info.time}` : ''}`,
+          'ready',
+        );
+      }
+    } catch (err) {
+      if (seq !== stockQuoteSeq || err?.name === 'AbortError') return;
+      applyStockQuotes(new Map());
+      setStockQuoteStatus('实时涨跌获取失败，请稍后重试', 'error');
+    } finally {
+      if (stockQuoteController === controller) stockQuoteController = null;
+    }
+  }
+
+  function renderHoldingsDialog(row) {
+    const body = els.holdingsDialogBody;
+    body.replaceChildren();
+    const holdings = row.holdings;
+    if (!holdings) {
+      body.append(el('p', 'holdings-empty', '暂无重仓股票与重仓债券数据。'));
+      return;
+    }
+    const stocks = Array.isArray(holdings.stocks) ? holdings.stocks : [];
+    const bonds = Array.isArray(holdings.bonds) ? holdings.bonds : [];
+    body.append(
+      makeHoldingsSection({
+        id: 'holdingsStocksTitle',
+        title: '重仓股票',
+        items: stocks,
+        kind: 'stocks',
+        totalPct: holdings.stockTotalPct,
+        empty: '暂无重仓股票数据。',
+      }),
+      makeHoldingsSection({
+        id: 'holdingsBondsTitle',
+        title: '重仓债券',
+        items: bonds,
+        kind: 'bonds',
+        totalPct: holdings.bondTotalPct,
+        empty: '暂无重仓债券数据。',
+      }),
+    );
+  }
+
+  function showHoldingsDialog(code) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    els.holdingsDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    els.holdingsDialogMeta.textContent = [
+      row.code,
+      row.holdings?.reportDate ? `${row.holdings.reportDate} 报告期` : null,
+      row.type,
+      row.company,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    renderHoldingsDialog(row);
+    if (!els.holdingsDialog.open) els.holdingsDialog.showModal();
+    loadStockQuotes(row);
+  }
+
+  function showValuationDialog(code) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    const valuation = row.sinaValuation;
+    els.valuationDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    els.valuationDialogMeta.textContent = [
+      row.code,
+      valuation ? `${formatValuationTime(valuation)} 估值` : null,
+      isNum(valuation?.changePct) ? `估值涨跌 ${formatPercent(valuation.changePct)}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const chart = els.valuationChart;
+    chart.hidden = true;
+    chart.alt = `${row.name || row.code} 新浪基金估值分时走势图`;
+    els.valuationChartStatus.textContent = '正在加载新浪估值走势图…';
+    els.valuationChartStatus.className = 'valuation-chart-status';
+    chart.src = `https://image.sinajs.cn/newchart/v5/fundpre/min_s/${encodeURIComponent(row.code)}.gif?t=${Date.now()}`;
+    if (!els.valuationDialog.open) els.valuationDialog.showModal();
   }
 
   function showGrowthDialog(code) {
@@ -1056,6 +1868,12 @@
 
   els.filterInput.addEventListener('input', () => applyFilter(els.filterInput.value));
 
+  els.categoryFilters.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-category]');
+    if (!button || !els.categoryFilters.contains(button)) return;
+    setCategory(button.dataset.category);
+  });
+
   els.filterInput.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && state.filter) {
       event.preventDefault();
@@ -1088,16 +1906,146 @@
       showGrowthDialog(nameButton.dataset.fundCode);
       return;
     }
+    const holdingsButton = event.target.closest('button[data-holdings-code]');
+    if (holdingsButton && els.tbody.contains(holdingsButton)) {
+      showHoldingsDialog(holdingsButton.dataset.holdingsCode);
+      return;
+    }
+    const valuationButton = event.target.closest('button[data-valuation-code]');
+    if (valuationButton && els.tbody.contains(valuationButton)) {
+      showValuationDialog(valuationButton.dataset.valuationCode);
+      return;
+    }
+    const tradeButton = event.target.closest('button[data-trade-code]');
+    if (tradeButton && els.tbody.contains(tradeButton)) {
+      showTradeDialog(tradeButton.dataset.tradeCode);
+      return;
+    }
     const button = event.target.closest('button[data-remove-code]');
     if (!button || !els.tbody.contains(button)) return;
     removeCode(button.dataset.removeCode, button);
   });
 
-  els.growthDialogClose.addEventListener('click', () => els.growthDialog.close());
-  els.growthDialog.addEventListener('click', (event) => {
-    if (event.target === els.growthDialog) els.growthDialog.close();
+  const tradeButtonAt = (target) => {
+    if (!target || typeof target.closest !== 'function') return null;
+    const button = target.closest('button[data-trade-code]');
+    return button && els.tbody.contains(button) ? button : null;
+  };
+
+  els.tbody.addEventListener('pointerover', (event) => {
+    if (event.pointerType === 'touch') return;
+    touchPreviewSuppressed = false;
+    const button = tradeButtonAt(event.target);
+    if (button) showTradePreview(button);
   });
+
+  els.tbody.addEventListener('pointerdown', (event) => {
+    touchPreviewSuppressed = event.pointerType === 'touch';
+  });
+
+  els.tbody.addEventListener('pointerout', (event) => {
+    const button = tradeButtonAt(event.target);
+    if (!button) return;
+    const next = event.relatedTarget;
+    if (next && (button.contains(next) || els.tradePreview.contains(next))) {
+      if (els.tradePreview.contains(next)) cancelTradePreviewHide();
+      return;
+    }
+    if (previewAnchor === button) scheduleTradePreviewHide();
+    if (previewSuppressed === button) previewSuppressed = null;
+  });
+
+  els.tbody.addEventListener('pointercancel', () => {
+    hideTradePreview();
+  });
+
+  els.tbody.addEventListener('focusin', (event) => {
+    const button = tradeButtonAt(event.target);
+    if (button && button.matches(':focus-visible') && !touchPreviewSuppressed) {
+      showTradePreview(button);
+    }
+  });
+
+  els.tbody.addEventListener('focusout', (event) => {
+    const button = tradeButtonAt(event.target);
+    if (!button) return;
+    if (previewAnchor === button) scheduleTradePreviewHide();
+    if (previewSuppressed === button) previewSuppressed = null;
+  });
+
+  els.tradePreview.addEventListener('pointerenter', cancelTradePreviewHide);
+  els.tradePreview.addEventListener('pointerleave', () => {
+    if (previewAnchor) scheduleTradePreviewHide();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab') touchPreviewSuppressed = false;
+    if (event.key === 'Escape') dismissTradePreview();
+  });
+  window.addEventListener('scroll', handleTradePreviewScroll, { capture: true, passive: true });
+  window.addEventListener('resize', hideTradePreview);
+  window.addEventListener('blur', hideTradePreview);
+
+  els.growthDialogClose.addEventListener('click', () => els.growthDialog.close());
   els.growthLoadMore.addEventListener('click', loadMoreGrowth);
+
+  els.tradeDialogClose.addEventListener('click', () => els.tradeDialog.close());
+  els.holdingsDialogClose.addEventListener('click', () => els.holdingsDialog.close());
+  els.holdingsDialog.addEventListener('close', () => {
+    stockQuoteSeq += 1;
+    if (stockQuoteController) {
+      stockQuoteController.abort();
+      stockQuoteController = null;
+    }
+  });
+  els.valuationDialogClose.addEventListener('click', () => els.valuationDialog.close());
+  els.valuationChart.addEventListener('load', () => {
+    if (!els.valuationDialog.open) return;
+    els.valuationChart.hidden = false;
+    els.valuationChartStatus.textContent = '';
+  });
+  els.valuationChart.addEventListener('error', () => {
+    if (!els.valuationDialog.open) return;
+    els.valuationChart.hidden = true;
+    els.valuationChartStatus.textContent = '暂无该基金的新浪估值走势图。';
+    els.valuationChartStatus.className = 'valuation-chart-status is-error';
+  });
+  els.valuationDialog.addEventListener('close', () => {
+    els.valuationChart.removeAttribute('src');
+    els.valuationChart.hidden = true;
+    els.valuationChartStatus.textContent = '';
+  });
+
+  // closedby="any" 原生支持点击遮罩关闭；旧浏览器按指针位置补一个渐进增强兜底。
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const isOutside = (event, dialog) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+    for (const dialog of [
+      els.growthDialog,
+      els.tradeDialog,
+      els.holdingsDialog,
+      els.valuationDialog,
+    ]) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (event) => {
+        pressedOutside = isOutside(event, dialog);
+      });
+      dialog.addEventListener('pointerup', (event) => {
+        if (pressedOutside && isOutside(event, dialog)) dialog.close();
+        pressedOutside = false;
+      });
+      dialog.addEventListener('pointercancel', () => {
+        pressedOutside = false;
+      });
+    }
+  }
 
   els.addInput.addEventListener('input', () => {
     window.clearTimeout(state.searchTimer);

@@ -15,15 +15,18 @@ const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 20000);
 const FUND_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.FUND_CONCURRENCY || 4)));
 const MAX_WATCHLIST = Math.max(1, Math.min(300, Number(process.env.MAX_WATCHLIST || 100)));
 const MAX_QUERY = Math.max(MAX_WATCHLIST, 100);
+const MAX_STOCK_QUERY = 50;
 const HISTORY_PAGE_SIZE = 240;
 
-// TiantianFundApi 中用到的四个数据接口已迁入 lib/tiantian.js，由本进程直接向数据源取数。
+// TiantianFundApi 中用到的六个数据接口已迁入 lib/tiantian.js，由本进程直接向数据源取数。
 const tiantian = createTiantianClient({ timeoutMs: UPSTREAM_TIMEOUT_MS });
 const UPSTREAM_CALLS = Object.freeze({
   jjxqy1_2: tiantian.getFundOverview, // 基金概况、阶段涨幅、特色数据
   jjxqy2: tiantian.getFundPosition, // 持仓与资产配置
   fundMNHisNetList: tiantian.getFundHistory, // 历史净值
   fundSearch: tiantian.searchFunds, // 基金搜索联想
+  myQQStock: tiantian.getStockQuotes, // 腾讯股票行情（批量实时涨跌）
+  mySinaFundValuation: tiantian.getSinaFundValuations, // 新浪基金估值（批量）
 });
 
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
@@ -51,7 +54,7 @@ const SECURITY_HEADERS = {
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://image.sinajs.cn",
     "connect-src 'self'",
     "font-src 'self'",
     "base-uri 'none'",
@@ -101,6 +104,10 @@ function sendJson(res, status, payload) {
 
 function isFundCode(value) {
   return /^\d{6}$/.test(String(value || ''));
+}
+
+function isStockCode(value) {
+  return /^\d{5,6}$/.test(String(value || ''));
 }
 
 function normalizeCodes(values) {
@@ -213,6 +220,7 @@ async function fetchFundRow(code, refresh) {
       code,
       name: null,
       type: null,
+      category: 'bond',
       company: null,
       navDate: null,
       dayGrowth: null,
@@ -224,7 +232,10 @@ async function fetchFundRow(code, refresh) {
       growthRank: { m1: null, m3: null, m6: null, y1: null },
       allocation: null,
       bondAllocation: null,
+      holdings: null,
+      sinaValuation: null,
       highlight: null,
+      trade: null,
       available: false,
       warnings,
     };
@@ -325,6 +336,7 @@ async function handleFunds(req, res, url) {
         code,
         name: null,
         type: null,
+        category: 'bond',
         company: null,
         navDate: null,
         dayGrowth: null,
@@ -336,18 +348,85 @@ async function handleFunds(req, res, url) {
         growthRank: { m1: null, m3: null, m6: null, y1: null },
         allocation: null,
         bondAllocation: null,
+        holdings: null,
+        sinaValuation: null,
         highlight: null,
+        trade: null,
         available: false,
         warnings: [`加载失败：${err.message || '未知错误'}`],
       };
     }
   });
 
+  const valuation = await fetchSinaValuations(codes, refresh);
+  for (const row of rows) {
+    row.sinaValuation = valuation.byCode.get(row.code) || null;
+  }
+
   sendJson(res, 200, {
     generatedAt: new Date().toISOString(),
     elapsedMs: Date.now() - startedAt,
     codes,
     rows,
+    sinaValuationError: valuation.error,
+  });
+}
+
+function normalizeSinaValuation(item) {
+  const code = String(item?.code || '').trim();
+  if (!isFundCode(code)) return null;
+  return {
+    code,
+    name: typeof item?.name === 'string' ? item.name : '',
+    time: typeof item?.time === 'string' ? item.time : '',
+    date: typeof item?.date === 'string' ? item.date : '',
+    estVal: num(item?.estVal),
+    nav: num(item?.nav),
+    accNav: num(item?.accNav),
+    changeAmt: num(item?.changeAmt),
+    changePct: num(item?.changePct),
+    deviation: typeof item?.deviation === 'string' ? item.deviation : null,
+    direction: typeof item?.direction === 'string' ? item.direction : null,
+  };
+}
+
+async function fetchSinaValuations(codes, force = false) {
+  if (!codes.length) return { byCode: new Map(), error: null };
+  try {
+    const data = await fetchUpstream(
+      'mySinaFundValuation',
+      { codes: codes.join(',') },
+      { force, ttl: 60 * 1000 },
+    );
+    if (!data || data.code !== 0) throw new Error(data?.msg || '上游返回异常');
+    const byCode = new Map();
+    for (const item of Array.isArray(data.data) ? data.data : []) {
+      const valuation = normalizeSinaValuation(item);
+      if (valuation && !byCode.has(valuation.code)) byCode.set(valuation.code, valuation);
+    }
+    return { byCode, error: null };
+  } catch (err) {
+    return { byCode: new Map(), error: err?.message || '未知错误' };
+  }
+}
+
+async function handleValuation(req, res, url) {
+  const raw = String(url.searchParams.get('codes') || '').trim();
+  if (!raw) throw new HttpError(400, '请提供基金代码');
+  const parts = raw.split(',').map((code) => code.trim()).filter(Boolean);
+  if (!parts.length) throw new HttpError(400, '请提供基金代码');
+  if (parts.length > MAX_QUERY) throw new HttpError(400, `一次最多查询 ${MAX_QUERY} 只基金`);
+  const invalid = parts.find((code) => !isFundCode(code));
+  if (invalid) throw new HttpError(400, `基金代码格式不正确：${invalid}（应为 6 位数字）`);
+  const codes = [...new Set(parts)];
+
+  const { byCode, error } = await fetchSinaValuations(codes, true);
+  if (error) throw new HttpError(502, error.startsWith('新浪估值') ? error : `新浪估值获取失败：${error}`);
+  sendJson(res, 200, {
+    generatedAt: new Date().toISOString(),
+    codes,
+    valuations: [...byCode.values()],
+    missing: codes.filter((code) => !byCode.has(code)),
   });
 }
 
@@ -409,6 +488,57 @@ async function handleSearch(req, res, url) {
     if (results.length >= 8) break;
   }
   sendJson(res, 200, { results });
+}
+
+async function handleStocks(req, res, url) {
+  const raw = String(url.searchParams.get('codes') || '').trim();
+  if (!raw) throw new HttpError(400, '请提供股票代码');
+  const parts = raw
+    .split(',')
+    .map((code) => code.trim())
+    .filter(Boolean);
+  if (!parts.length) throw new HttpError(400, '请提供股票代码');
+  if (parts.length > MAX_STOCK_QUERY) {
+    throw new HttpError(400, `一次最多查询 ${MAX_STOCK_QUERY} 只股票`);
+  }
+  const invalid = parts.find((code) => !isStockCode(code));
+  if (invalid) throw new HttpError(400, `股票代码格式不正确：${invalid}（应为 5–6 位数字）`);
+  const codes = [...new Set(parts)];
+
+  let data;
+  try {
+    // 实时行情不读取服务端缓存，每次打开持仓弹窗都会重新请求腾讯行情。
+    data = await fetchUpstream('myQQStock', { codes: codes.join(',') }, { force: true, ttl: 5000 });
+  } catch (err) {
+    const message = err?.message || '未知错误';
+    throw new HttpError(502, message.startsWith('腾讯行情') ? message : `腾讯行情获取失败：${message}`);
+  }
+  if (!data || data.code !== 0) {
+    throw new HttpError(502, `腾讯行情获取失败：${data?.msg || '上游返回异常'}`);
+  }
+
+  const requested = new Set(codes);
+  const seen = new Set();
+  const quotes = [];
+  for (const item of Array.isArray(data.data) ? data.data : []) {
+    const code = String(item?.code || '').trim();
+    if (!requested.has(code) || seen.has(code)) continue;
+    seen.add(code);
+    quotes.push({
+      code,
+      name: typeof item?.name === 'string' ? item.name : '',
+      current: num(item?.current),
+      changeAmt: num(item?.changeAmt),
+      changePct: num(item?.changePct),
+      time: typeof item?.time === 'string' && item.time ? item.time : null,
+    });
+  }
+
+  sendJson(res, 200, {
+    generatedAt: new Date().toISOString(),
+    codes,
+    quotes,
+  });
 }
 
 async function handleWatchlistAdd(req, res) {
@@ -473,6 +603,16 @@ async function handleApi(req, res, url, pathname) {
   if (pathname === '/api/search') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
     return handleSearch(req, res, url);
+  }
+
+  if (pathname === '/api/stocks') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleStocks(req, res, url);
+  }
+
+  if (pathname === '/api/valuation') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleValuation(req, res, url);
   }
 
   if (pathname === '/api/watchlist') {
@@ -589,7 +729,7 @@ async function start() {
   const server = createServer();
   server.listen(PORT, HOST, () => {
     console.log(`基金数据看板已启动：http://${HOST}:${PORT}`);
-    console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 4 个数据接口，无需先启动 3000 端口）');
+    console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 6 个数据接口，无需先启动 3000 端口）');
     console.log(`自选基金 ${watchlist.length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`);
   });
   const shutdown = (signal) => {

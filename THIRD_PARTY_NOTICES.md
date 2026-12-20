@@ -2,11 +2,11 @@
 
 ## TiantianFundApi
 
-`lib/tiantian.js` 的天天基金数据接口请求方式、公共 App 参数、`validmark` 请求头、`jjxqy1_2` 字段列表及四个接口的对应关系，改写自 **TiantianFundApi v1.0.3**：
+`lib/tiantian.js` 的天天基金数据接口请求方式、公共 App 参数、`validmark` 请求头、`jjxqy1_2` 字段列表及六个接口的对应关系，改写自 **TiantianFundApi v1.0.3**：
 
 - 来源：<https://github.com/kouchao/TiantianFundApi>
-- 原项目参考文件：`src/module/jjxqy1_2.js`、`src/module/jjxqy2.js`、`src/module/fundMNHisNetList.js`、`src/module/fundSearch.js`、`src/utils/index.js`
-- 迁入方式：仅取看板用到的四个数据请求，将 axios/Koa 调用改为 Node.js 原生 `fetch`；未迁入其余行情、排名、估值、二维码、文档转换或 WebSocket 功能。
+- 原项目参考文件：`src/module/jjxqy1_2.js`、`src/module/jjxqy2.js`、`src/module/fundMNHisNetList.js`、`src/module/fundSearch.js`、`src/module/myQQStock.js`、`src/module/mySinaFundValuation.js`、`src/utils/index.js`
+- 迁入方式：仅取看板用到的六个数据请求，将 axios/Koa 调用改为 Node.js 原生 `fetch`（腾讯行情与新浪估值使用 `TextDecoder('gbk')` 解码）；未迁入其余排名、二维码、文档转换或 WebSocket 功能。
 - 许可：MIT License（原项目仓库的 `LICENSE` 文件）
 
 ```text

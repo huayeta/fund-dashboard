@@ -2,7 +2,14 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createTiantianClient, ENDPOINTS, DEFAULT_TIMEOUT_MS } = require('../lib/tiantian');
+const {
+  createTiantianClient,
+  ENDPOINTS,
+  DEFAULT_TIMEOUT_MS,
+  toStockSymbol,
+  parseStockQuote,
+  parseSinaFuResponse,
+} = require('../lib/tiantian');
 
 const VALIDMARK =
   'aKVEnBbJF9Nip2Wjf4de/fSvA8W3X3iB4L6vT0Y5cxvZbEfEm17udZKUD2qy37dLRY3bzzHLDv+up/Yn3OTo5Q==';
@@ -140,6 +147,111 @@ test('searchFunds 用 GET 查询串调用 fundSearch，中文关键词与公共�
   assert.equal(parsed.searchParams.get('deviceid'), DEVICE_ID);
   assert.equal(parsed.searchParams.get('version'), '6.5.5');
   assert.match(url, /key=%E6%98%93%E6%96%B9%E8%BE%BE%E8%93%9D%E7%AD%B9/);
+});
+
+test('getStockQuotes 批量请求腾讯行情并解析 changePct', async () => {
+  const fields = Array(88).fill('');
+  Object.assign(fields, {
+    0: '1',
+    1: 'TestStock',
+    2: '688361',
+    3: '315.14',
+    4: '316.10',
+    5: '319.00',
+    6: '5775289',
+    30: '20261218161500',
+    31: '-0.96',
+    32: '-0.30',
+    33: '322.68',
+    34: '314.71',
+    37: '183468',
+  });
+  const line = `v_sh688361="${fields.join('~')}";\n`;
+  const { client, calls } = mockClient(
+    new Response(Buffer.from(line, 'utf8'), {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=GBK' },
+    }),
+  );
+
+  const result = await client.getStockQuotes({ codes: '688361,300604,01801' });
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.data, [
+    {
+      code: '688361',
+      name: 'TestStock',
+      open: '319.00',
+      prevClose: '316.10',
+      current: '315.14',
+      high: '322.68',
+      low: '314.71',
+      volume: '5775289',
+      amount: '183468',
+      changeAmt: '-0.96',
+      changePct: '-0.30',
+      time: '2026-12-18 16:15:00',
+      arrow: '📉',
+      isHK: false,
+    },
+  ]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://qt.gtimg.cn/q=sh688361,sz300604,hk01801');
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.headers.Referer, 'https://gu.qq.com/');
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
+
+  assert.deepEqual(await client.getStockQuotes({ codes: '' }), {
+    code: -1,
+    msg: '请输入股票代码',
+    data: [],
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(toStockSymbol('01801'), 'hk01801');
+  assert.equal(toStockSymbol('920037'), 'bj920037');
+  assert.equal(parseStockQuote('not a quote'), null);
+});
+
+test('getSinaFundValuations 批量请求新浪估值并解析涨跌与时间', async () => {
+  const line =
+    'var hq_str_fu_025687="TestFund,16:05:00,1.6657,1.6538,1.6538,0,0.7174,2026-12-18,1.6655,0.7055";\n' +
+    'var hq_str_fu_021917="";\n';
+  const { client, calls } = mockClient(
+    new Response(Buffer.from(line, 'utf8'), {
+      status: 200,
+      headers: { 'content-type': 'application/javascript; charset=GB18030' },
+    }),
+  );
+
+  const result = await client.getSinaFundValuations({ codes: '025687,021917' });
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.data, [
+    {
+      code: '025687',
+      name: 'TestFund',
+      time: '16:05:00',
+      estVal: '1.6657',
+      nav: '1.6538',
+      accNav: '1.6538',
+      changeAmt: '0',
+      changePct: '0.7174',
+      date: '2026-12-18',
+      deviation: '+0.72%',
+      direction: '📈',
+    },
+  ]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://hq.sinajs.cn/list=fu_025687,fu_021917');
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.headers.Referer, 'https://finance.sina.com.cn/');
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
+  assert.deepEqual(await client.getSinaFundValuations({ codes: '' }), {
+    code: -1,
+    msg: '请输入基金代码',
+    data: [],
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(parseSinaFuResponse('var hq_str_fu_021917="";'), []);
+  assert.deepEqual(parseSinaFuResponse('not a sina quote'), []);
 });
 
 test('各接口响应互不串用，同一 client 可连续调用并返回新的 JSON', async () => {

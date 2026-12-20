@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   num,
+  classifyFundCategory,
   round,
   parseDateUTC,
   shiftMonthsUTC,
@@ -13,6 +14,8 @@ const {
   compoundSinceDate,
   extractAllocation,
   extractBondAllocation,
+  extractHoldings,
+  extractTradeInfo,
   extractHighlight,
   buildRow,
 } = require('../lib/aggregate');
@@ -76,6 +79,18 @@ test('extractDailyHistory 返回按日期从新到旧的日涨跌幅列表', () 
     { date: '2024-01-02', pct: null },
   ]);
   assert.deepEqual(extractDailyHistory(null), []);
+});
+
+test('classifyFundCategory 将基金互斥分为 QDII、股基、债基', () => {
+  assert.equal(classifyFundCategory('QDII-混合偏股', { stock: 87.63 }), 'qdii');
+  assert.equal(classifyFundCategory('qdii指数', { stock: 0 }), 'qdii');
+  assert.equal(classifyFundCategory('混合型-偏股', { stock: 94.16 }), 'stock');
+  assert.equal(classifyFundCategory('指数型-股票', { stock: 0.66 }), 'stock');
+  assert.equal(classifyFundCategory('股票型', { stock: 0 }), 'bond');
+  assert.equal(classifyFundCategory('股票型', { stock: null }), 'bond');
+  assert.equal(classifyFundCategory('债券型-长债', { stock: null }), 'bond');
+  assert.equal(classifyFundCategory('货币型-普通货币', null), 'bond');
+  assert.equal(classifyFundCategory(null, null), 'bond');
 });
 
 test('parseDateUTC 与 shiftMonthsUTC 按 UTC 自然月回退', () => {
@@ -188,6 +203,199 @@ test('extractBondAllocation 取最新报告期并映射券种分类', () => {
   assert.equal(extractBondAllocation(undefined), null);
 });
 
+test('extractHoldings 提取重仓股票和重仓债券并清洗字段', () => {
+  const holdings = extractHoldings({
+    expansion: '2026-09-30',
+    fundInverstPosition: {
+      fundStocks: [
+        {
+          GPDM: '688361',
+          GPJC: '中科飞测',
+          INDEXNAME: '电子',
+          JZBL: '9.66',
+          PCTNVCHG: '-0.06',
+          PCTNVCHGTYPE: '减持',
+          HOLDCOUNT: '4.0',
+        },
+        { GPDM: '--', GPJC: '', JZBL: '--' },
+      ],
+      fundboods: [
+        {
+          ZQDM: '019846',
+          ZQMC: '26国债14',
+          BONDTYPE: '2',
+          ZJZBL: '4.32',
+          PCTNVCHG: '4.32',
+          PCTNVCHGTYPE: '新增',
+          BOND_RATING: '--',
+        },
+        { ZQDM: '', ZQMC: null },
+      ],
+    },
+  });
+  assert.deepEqual(holdings, {
+    reportDate: '2026-09-30',
+    stockTotalPct: 9.66,
+    bondTotalPct: 4.32,
+    stocks: [
+      {
+        code: '688361',
+        name: '中科飞测',
+        industry: '电子',
+        pct: 9.66,
+        change: -0.06,
+        changeType: '减持',
+        shares: 4,
+      },
+    ],
+    bonds: [
+      {
+        code: '019846',
+        name: '26国债14',
+        type: '利率债',
+        pct: 4.32,
+        change: 4.32,
+        changeType: '新增',
+        rating: null,
+      },
+    ],
+  });
+  assert.equal(
+    extractHoldings({
+      expansion: 'bad-date',
+      fundBondInvestDistri: [
+        { REPORTDATE: '2026-06-30' },
+        { REPORTDATE: '2026-09-30' },
+      ],
+      fundInverstPosition: { fundStocks: [{ GPJC: '测试股票' }], fundboods: [] },
+    })?.reportDate,
+    '2026-09-30',
+  );
+});
+
+test('extractHoldings 在持仓缺失或两个数组均为空时返回 null', () => {
+  assert.equal(extractHoldings(null), null);
+  assert.equal(extractHoldings(undefined), null);
+  assert.equal(extractHoldings({}), null);
+  assert.equal(extractHoldings({ fundInverstPosition: null }), null);
+  assert.equal(
+    extractHoldings({ fundInverstPosition: { fundStocks: [], fundboods: [{ ZQDM: '', ZQMC: '--' }] } }),
+    null,
+  );
+  assert.deepEqual(
+    extractHoldings({ fundInverstPosition: { fundStocks: null, fundboods: [{ ZQMC: '测试债券' }] } }),
+    {
+      reportDate: null,
+      stockTotalPct: null,
+      bondTotalPct: null,
+      stocks: [],
+      bonds: [
+        {
+          code: null,
+          name: '测试债券',
+          type: null,
+          pct: null,
+          change: null,
+          changeType: null,
+          rating: null,
+        },
+      ],
+    },
+  );
+});
+
+test('extractHoldings 按 BONDTYPE 映射债券类型并合计占净值比', () => {
+  const holdings = extractHoldings({
+    fundInverstPosition: {
+      fundStocks: [
+        { GPJC: '股票甲', JZBL: '2.5' },
+        { GPJC: '股票乙', JZBL: '3.5' },
+      ],
+      fundboods: [
+        { ZQMC: '信用债甲', ZJZBL: '1', BONDTYPE: '1' },
+        { ZQMC: '利率债甲', ZJZBL: '2', BONDTYPE: '2' },
+        { ZQMC: '可转债甲', ZJZBL: '3', BONDTYPE: '3' },
+        { ZQMC: '其他债甲', ZJZBL: '4', BONDTYPE: '4' },
+        { ZQMC: '同业存单甲', ZJZBL: '5', BONDTYPE: '5' },
+        { ZQMC: '未知类型', ZJZBL: '6', BONDTYPE: '9' },
+      ],
+    },
+  });
+  assert.equal(holdings.stockTotalPct, 6);
+  assert.equal(holdings.bondTotalPct, 21);
+  assert.deepEqual(
+    holdings.bonds.map((bond) => bond.type),
+    ['信用债', '利率债', '可转债', '其他', '同业存单', null],
+  );
+});
+
+test('extractTradeInfo 提取卖出赎回费档位和限购金额', () => {
+  const trade = extractTradeInfo({
+    rateInfo: {
+      SGZT: '限大额',
+      SHZT: '开放赎回',
+      MAXSG: '50000.0',
+      sh: [
+        { time: '持有期限 < 7天', rate: '1.50%', money: '' },
+        { time: '7天 ≤ 持有期限 < 30天', rate: '0.50%', money: '' },
+        { time: '持有期限 ≥ 30天', rate: '0.00%', money: '' },
+      ],
+    },
+    riskInfo: {
+      sgztMark: '限大额(单日累计购买上限50,000元。)',
+      tradeMarkList: [
+        { text: '单日累计购买上限50,000元。' },
+        { text: '收益结转周期为日结' },
+      ],
+    },
+  });
+
+  assert.deepEqual(trade, {
+    redemption: {
+      status: '开放赎回',
+      fees: [
+        { condition: '持有期限 < 7天', rate: '1.50%' },
+        { condition: '7天 ≤ 持有期限 < 30天', rate: '0.50%' },
+        { condition: '持有期限 ≥ 30天', rate: '0.00%' },
+      ],
+    },
+    purchase: {
+      status: '限大额',
+      maxDailyAmount: 50000,
+      notice: '单日累计购买上限50,000元。',
+    },
+  });
+});
+
+test('extractTradeInfo 不把开放申购的占位上限当作限购，并保留特殊赎回费说明', () => {
+  const special =
+    '出现以下情形之一时，对当日单个基金份额持有人申请赎回基金份额超过基金总份额1%以上的赎回申请征收1%的强制赎回费用。';
+  const trade = extractTradeInfo({
+    rateInfo: {
+      SGZT: '开放申购',
+      SHZT: '开放赎回',
+      MAXSG: '100000000000',
+      sh: [
+        { time: '本基金不收取赎回费用。', rate: '0.00%' },
+        { time: special, rate: '1.00%' },
+      ],
+    },
+    riskInfo: {
+      tradeMarkList: [{ text: '收益结转周期为日结' }],
+    },
+  });
+
+  assert.equal(trade.purchase.status, '开放申购');
+  assert.equal(trade.purchase.maxDailyAmount, null);
+  assert.equal(trade.purchase.notice, null);
+  assert.equal(trade.redemption.fees.length, 2);
+  assert.equal(trade.redemption.fees[1].condition, special);
+
+  assert.equal(extractTradeInfo(null), null);
+  assert.equal(extractTradeInfo({}), null);
+  assert.equal(extractTradeInfo({ rateInfo: { sh: [] } }), null);
+});
+
 test('extractHighlight 收集榜单标签、风险指标与排名', () => {
   const highlight = extractHighlight({
     uniqueInfo: [
@@ -296,6 +504,7 @@ test('buildRow 组装表格一行，映射官方区间并计算近 3 天/1 周/2
   assert.equal(row.code, '025687');
   assert.equal(row.name, '国泰半导体制造精选混合发起C');
   assert.equal(row.type, '混合型-偏股');
+  assert.equal(row.category, 'stock');
   assert.equal(row.company, '国泰基金');
   assert.equal(row.navDate, '2024-01-06');
   assert.equal(row.dayGrowth, 0.63);
@@ -385,6 +594,7 @@ test('buildRow 对货币基金不计算日涨跌幅外的近 3 天/1 周/2 周',
   };
   const row = buildRow('000198', { overview, history: sampleHistory() });
   assert.equal(row.isMoneyFund, true);
+  assert.equal(row.category, 'bond');
   assert.equal(row.dayGrowth, null);
   assert.equal(row.growth.d3, null);
   assert.equal(row.growth.w1, null);
@@ -412,6 +622,39 @@ test('buildRow 非货币基金近 1 月取最近 20 个交易日复利', () => {
   assert.ok(Math.abs(row.growth.m1 - round(expected)) < 0.0001);
   assert.equal(row.growthSource.m1, 'calc');
   assert.equal(row.growthRank.m1, null, '不再展示官方近 1 月排名');
+});
+
+test('buildRow 将卖出赎回费与申购限购写入 trade 字段', () => {
+  const overview = sampleOverview();
+  overview.data.rateInfo = {
+    SGZT: '限大额',
+    SHZT: '开放赎回',
+    MAXSG: '50000.0',
+    sh: [
+      { time: '持有期限 < 7天', rate: '1.50%' },
+      { time: '持有期限 ≥ 30天', rate: '0.00%' },
+    ],
+  };
+  overview.data.riskInfo = {
+    tradeMarkList: [{ text: '单日累计购买上限50,000元。' }],
+  };
+
+  const row = buildRow('025687', { overview });
+  assert.deepEqual(row.trade, {
+    redemption: {
+      status: '开放赎回',
+      fees: [
+        { condition: '持有期限 < 7天', rate: '1.50%' },
+        { condition: '持有期限 ≥ 30天', rate: '0.00%' },
+      ],
+    },
+    purchase: {
+      status: '限大额',
+      maxDailyAmount: 50000,
+      notice: '单日累计购买上限50,000元。',
+    },
+  });
+  assert.equal(row.available, true);
 });
 
 test('buildRow 在日涨跌幅缺失时用最新净值日涨跌幅；不足 20 个交易日时近 1 月为空', () => {
@@ -447,12 +690,14 @@ test('buildRow 在上游完全缺失时安全返回不可用行', () => {
   assert.equal(row.dayGrowth, null);
   assert.equal(row.available, false);
   assert.equal(row.isMoneyFund, false);
+  assert.equal(row.category, 'bond');
   assert.deepEqual(row.dailyGrowth, []);
   assert.deepEqual(row.growth, { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null });
   assert.deepEqual(row.growthSource, { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null });
   assert.equal(row.allocation, null);
   assert.equal(row.bondAllocation, null);
   assert.equal(row.highlight, null);
+  assert.equal(row.trade, null);
   assert.deepEqual(row.warnings, []);
   assert.doesNotThrow(() => buildRow('000000', { overview: {}, position: {}, history: {} }));
 });

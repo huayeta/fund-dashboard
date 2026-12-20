@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="自选基金数据看板：基金代码、名称、日涨幅、近3天/1周/2周/1月及阶段涨幅、资产配置、券种分类、净值日期与特色数据。"
+      content="自选基金数据看板：基金代码、名称、新浪估值、日涨幅、近3天/1周/2周/1月及阶段涨幅、资产配置、券种分类、净值日期与特色数据。"
     />
     <title>基金数据看板</title>
     <link
@@ -14,6 +14,7 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231d4ed8'/%3E%3Cpath d='M7 23V9M7 23h18' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M11 19l5-5 4 3 5-6' stroke='%23ffd166' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/ranking.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -167,6 +168,40 @@
           </div>
         </div>
 
+        <div class="category-filter-bar">
+          <div class="category-filter-main">
+            <span class="category-filter-label" id="categoryFilterLabel">基金分类</span>
+            <div
+              class="category-filters"
+              id="categoryFilters"
+              role="group"
+              aria-labelledby="categoryFilterLabel"
+              aria-describedby="categoryHint"
+            >
+              <button
+                type="button"
+                class="category-filter"
+                data-category="all"
+                aria-pressed="true"
+              >
+                全部<span class="category-count" aria-hidden="true">0</span>
+              </button>
+              <button type="button" class="category-filter" data-category="qdii" aria-pressed="false">
+                QDII<span class="category-count" aria-hidden="true">0</span>
+              </button>
+              <button type="button" class="category-filter" data-category="stock" aria-pressed="false">
+                股基<span class="category-count" aria-hidden="true">0</span>
+              </button>
+              <button type="button" class="category-filter" data-category="bond" aria-pressed="false">
+                债基<span class="category-count" aria-hidden="true">0</span>
+              </button>
+            </div>
+          </div>
+          <p class="category-hint" id="categoryHint">
+            QDII 按类型识别；其余股票占比大于 0 为股基，其他为债基。
+          </p>
+        </div>
+
         <div
           class="table-wrapper"
           id="fund-table-region"
@@ -176,8 +211,8 @@
         >
           <table id="fundTable">
             <caption id="fund-table-caption" class="visually-hidden">
-              自选基金：代码、名称、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3 月、近 6 月、近 1
-              年涨幅、资产配置、券种分类、净值日期与特色数据
+              自选基金：代码、名称、新浪估值、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3 月、近 6 月、近 1
+              年涨幅（各涨幅含当前自选内同分类排名）、资产配置、券种分类、净值日期与特色数据
             </caption>
             <thead>
               <tr>
@@ -187,12 +222,22 @@
                 <th scope="col" class="col-name" aria-sort="none">
                   <button type="button" class="sort-btn" data-sort="name">名称</button>
                 </th>
+                <th scope="col" class="col-valuation" aria-sort="none">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="valuationChangePct"
+                    title="新浪基金估值涨跌；点击排序；点击数值查看该基金估值走势图"
+                  >
+                    新浪估值
+                  </button>
+                </th>
                 <th scope="col" class="col-num" aria-sort="none">
                   <button
                     type="button"
                     class="sort-btn"
                     data-sort="dayGrowth"
-                    title="最新净值日相对上一净值日的涨跌幅"
+                     title="最新净值日相对上一净值日的涨跌幅；数值后紧跟当前自选内同分类排名"
                   >
                     日涨幅
                   </button>
@@ -202,7 +247,7 @@
                     type="button"
                     class="sort-btn"
                     data-sort="d3"
-                    title="最近 3 个交易日累计涨幅，按日涨跌幅复利计算"
+                     title="最近 3 个交易日累计涨幅，按日涨跌幅复利计算；数值后紧跟当前自选内同分类排名"
                   >
                     近3天<span class="visually-hidden">涨幅（最近 3 个交易日累计）</span>
                   </button>
@@ -212,7 +257,7 @@
                     type="button"
                     class="sort-btn"
                     data-sort="w1"
-                    title="最近 5 个交易日累计涨幅，按日涨跌幅复利计算"
+                     title="最近 5 个交易日累计涨幅，按日涨跌幅复利计算；数值后紧跟当前自选内同分类排名"
                   >
                     近1周<span class="visually-hidden">涨幅（最近 5 个交易日累计）</span>
                   </button>
@@ -222,7 +267,7 @@
                     type="button"
                     class="sort-btn"
                     data-sort="w2"
-                    title="最近 10 个交易日累计涨幅，按日涨跌幅复利计算"
+                     title="最近 10 个交易日累计涨幅，按日涨跌幅复利计算；数值后紧跟当前自选内同分类排名"
                   >
                     近2周<span class="visually-hidden">涨幅（最近 10 个交易日累计）</span>
                   </button>
@@ -232,7 +277,7 @@
                     type="button"
                     class="sort-btn"
                     data-sort="m1"
-                    title="最近 20 个交易日累计涨幅，按日涨跌幅复利计算；货币基金采用官方近 1 月涨幅"
+                     title="最近 20 个交易日累计涨幅，按日涨跌幅复利计算；货币基金采用官方近 1 月涨幅；数值后紧跟当前自选内同分类排名"
                   >
                     近1月<span class="visually-hidden">涨幅</span>
                   </button>
@@ -242,7 +287,7 @@
                     type="button"
                     class="sort-btn"
                     data-sort="m3"
-                    title="最近 3 个月涨幅，优先采用官方区间涨幅"
+                     title="最近 3 个月涨幅，优先采用官方区间涨幅；数值后紧跟当前自选内同分类排名"
                   >
                     近3月<span class="visually-hidden">涨幅</span>
                   </button>
@@ -252,7 +297,7 @@
                     type="button"
                     class="sort-btn"
                     data-sort="m6"
-                    title="最近 6 个月涨幅，优先采用官方区间涨幅"
+                     title="最近 6 个月涨幅，优先采用官方区间涨幅；数值后紧跟当前自选内同分类排名"
                   >
                     近6月<span class="visually-hidden">涨幅</span>
                   </button>
@@ -262,7 +307,7 @@
                     type="button"
                     class="sort-btn"
                     data-sort="y1"
-                    title="最近 1 年涨幅，优先采用官方区间涨幅"
+                     title="最近 1 年涨幅，优先采用官方区间涨幅；数值后紧跟当前自选内同分类排名"
                   >
                     近1年<span class="visually-hidden">涨幅</span>
                   </button>
@@ -273,11 +318,18 @@
                 <th
                   scope="col"
                   class="col-bond"
-                  title="最新报告期利率债、信用债、可转债、其他债券占净值比，来自 fundBondInvestDistri"
+                  title="最新报告期利率债、信用债、可转债、其他债券占净值比；点击单元格查看重仓股票与重仓债券"
                 >
                   券种分类
                 </th>
                 <th scope="col" class="col-navdate">净值日期</th>
+                <th
+                  scope="col"
+                  class="col-trade"
+                  title="悬停或聚焦查看左侧赎回费预览，点击标签打开完整交易规则"
+                >
+                  卖出费 / 限购
+                </th>
                 <th scope="col" class="col-feature" title="近 1 年风险指标与榜单标签">
                   特色数据
                 </th>
@@ -293,7 +345,9 @@
         <div class="trade-rules-head">
           <div>
             <h2 id="tradeRulesTitle">交易规则</h2>
-            <p class="trade-rules-sub">场外开放式基金通用规则；具体以基金合同、招募说明书和销售机构为准。</p>
+            <p class="trade-rules-sub">
+              每行“卖出费 / 限购”上下显示免赎回费天数与限购摘要；鼠标悬停或键盘聚焦可在左侧预览完整赎回费档位，点击标签打开公告与特殊条款。以下是场外开放式基金通用规则，具体以基金合同、招募说明书和销售机构为准。
+            </p>
           </div>
           <span class="trade-rules-badge">T 日 15:00 截止</span>
         </div>
@@ -338,13 +392,29 @@
             个交易日累计涨幅，均按日涨跌幅复利计算；货币基金不适用日涨跌幅口径，显示“—”。
           </li>
           <li>
+            <strong>排名</strong>：每个涨幅数值后紧跟“名次/总数”，例如 +0.63% 后紧跟“1/8”表示该基金在当前自选列表的股基分类中排名第 1、股基共 8 只。排名在股基 / 债基 / QDII 各自分类内比较，按涨幅从高到低排序；数值相同并列，后续名次跳号；缺失值不参与比较且不显示名次。该排名随自选基金增删动态重算，不是全市场排名，也不随搜索或分类筛选变化。
+          </li>
+          <li>
+            <strong>新浪估值</strong>：估值涨跌取自新浪财经基金估值接口的 <code>changePct</code>（百分数，红涨绿跌），下方显示估值时间 <code>time</code>（日期见悬停提示）。没有估值数据的基金显示“暂无估值”。点击估值可打开弹窗查看该基金的新浪估值分时走势图，图片地址为 <code>https://image.sinajs.cn/newchart/v5/fundpre/min_s/{基金代码}.gif</code>，按基金代码替换。
+          </li>
+          <li>
             <strong>资产配置</strong>为最新报告期股票 / 债券 / 现金 / 其他 / 基金占净值比；<strong
               >券种分类</strong
             >为最新报告期利率债、信用债、可转债及其他债券占净值比（来源
             <code>fundBondInvestDistri</code>）。
           </li>
           <li>
+            点击每只基金的<strong>券种分类</strong>可打开持仓弹窗，分别显示
+            <code>fundInverstPosition.fundStocks</code>（重仓股票）与
+            <code>fundInverstPosition.fundboods</code>（重仓债券，沿用上游字段拼写）两个数组，并分别给出列示持仓的合计占净值比；重仓股票会实时请求腾讯行情显示涨跌，债券类型按 <code>BONDTYPE</code> 显示为信用债、利率债、可转债、其他或同业存单。即使券种分类暂无数据也可点击查看。
+          </li>
+          <li>
             <strong>特色数据</strong>包含近 1 年最大回撤、夏普比率、波动率、跟踪误差及榜单标签，来自基金概况接口。
+          </li>
+          <li>
+            <strong>交易规则</strong>中的卖出赎回费档位、赎回状态、申购状态与单日累计购买上限，取自基金概况接口的
+            <code>rateInfo.sh</code>、<code>rateInfo.SHZT</code>、<code>rateInfo.SGZT</code>、<code>rateInfo.MAXSG</code>
+            和 <code>riskInfo</code>。列表以“30天免”等字样概括免赎回费的持有期限，悬停或聚焦可在左侧预览各档费率，点击标签查看完整规则；费率与限购会随基金公告、持有期限和销售渠道变化，交易前请以基金合同及销售平台页面为准。
           </li>
           <li>
             数据由看板内置数据源直接取自天天基金公开接口（抓取逻辑迁自 TiantianFundApi）；仅供学习研究，不构成投资建议。基金历史业绩不代表未来表现。
@@ -357,12 +427,19 @@
     </footer>
     </main>
 
-    <dialog class="growth-dialog" id="growthDialog" aria-labelledby="growthDialogTitle">
+    <div class="trade-preview" id="tradePreview" role="tooltip" hidden></div>
+
+    <dialog
+      class="growth-dialog"
+      id="growthDialog"
+      aria-labelledby="growthDialogTitle"
+      closedby="any"
+    >
       <div class="growth-dialog-inner">
         <header class="growth-dialog-head">
           <div>
             <p class="growth-dialog-kicker">日涨幅详情</p>
-            <h2 id="growthDialogTitle">基金名称</h2>
+            <h1 id="growthDialogTitle">基金名称</h1>
             <p class="growth-dialog-meta" id="growthDialogMeta"></p>
           </div>
           <button
@@ -404,6 +481,105 @@
         </section>
 
         <p class="growth-dialog-note" id="growthDialogNote"></p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog trade-dialog"
+      id="tradeDialog"
+      aria-labelledby="tradeDialogTitle"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">交易规则</p>
+            <h1 id="tradeDialogTitle">基金名称</h1>
+            <p class="growth-dialog-meta" id="tradeDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="tradeDialogClose"
+            aria-label="关闭交易规则"
+            title="关闭"
+          >
+            ×
+          </button>
+        </header>
+
+        <div class="trade-dialog-body" id="tradeDialogBody"></div>
+
+        <p class="growth-dialog-note">
+          卖出赎回费按持有期限分档，限购金额通常按单个销售账户单日累计计算。以上数据来自天天基金公开接口，可能滞后于基金最新公告；交易前请以基金合同、招募说明书和销售平台页面为准。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog holdings-dialog"
+      id="holdingsDialog"
+      aria-labelledby="holdingsDialogTitle"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">基金持仓</p>
+            <h1 id="holdingsDialogTitle">基金名称</h1>
+            <p class="growth-dialog-meta" id="holdingsDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="holdingsDialogClose"
+            aria-label="关闭基金持仓"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <div class="holdings-dialog-body" id="holdingsDialogBody"></div>
+
+        <p class="growth-dialog-note">
+          重仓股票与重仓债券取自基金最近一期定期报告披露的持仓明细，仅列示前十大重仓证券或可披露的债券持仓；合计为弹窗列示证券占净值比之和，不等于基金全部持仓。打开弹窗时会实时请求腾讯行情获取重仓股票涨跌，行情可能延迟或缺失。债券类型按上游 <code>BONDTYPE</code>（1 信用债、2 利率债、3 可转债、4 其他、5 同业存单）映射。数据可能滞后于最新净值报告期，不构成投资建议，请以基金定期报告为准。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog valuation-dialog"
+      id="valuationDialog"
+      aria-labelledby="valuationDialogTitle"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">新浪估值走势</p>
+            <h1 id="valuationDialogTitle">基金名称</h1>
+            <p class="growth-dialog-meta" id="valuationDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="valuationDialogClose"
+            aria-label="关闭新浪估值走势"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <figure class="valuation-chart-wrap">
+          <p class="valuation-chart-status" id="valuationChartStatus" role="status" aria-live="polite">正在加载新浪估值走势图…</p>
+          <img class="valuation-chart" id="valuationChart" alt="" width="335" height="191" hidden />
+        </figure>
+
+        <p class="growth-dialog-note">
+          图片为新浪财经基金估值分时走势，显示该基金当前交易日各个时间段的估值变化；图片地址按基金代码生成。估值数据和图片仅供参考，不构成投资建议。
+        </p>
       </div>
     </dialog>
   </body>
