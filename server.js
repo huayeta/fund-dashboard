@@ -5,7 +5,30 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
-const { buildRow, extractDailyHistory, num } = require('./lib/aggregate');
+const {
+  buildRow,
+  extractDailyHistory,
+  extractFundInterpretation,
+  num,
+} = require('./lib/aggregate');
+const {
+  normalizeMarks,
+  normalizeMarkMap,
+  serializeMarks,
+} = require('./lib/marks');
+const {
+  NoteInputError,
+  normalizeNote,
+  normalizeNotes,
+  serializeNotes,
+} = require('./lib/notes');
+const {
+  PurchaseInputError,
+  formatLocalDateTime,
+  normalizePurchaseInput,
+  normalizePurchases,
+  serializePurchases,
+} = require('./lib/purchases');
 const { createTiantianClient } = require('./lib/tiantian');
 
 const PORT = Number(process.env.PORT || 5180);
@@ -18,7 +41,7 @@ const MAX_QUERY = Math.max(MAX_WATCHLIST, 100);
 const MAX_STOCK_QUERY = 50;
 const HISTORY_PAGE_SIZE = 240;
 
-// TiantianFundApi 中用到的六个数据接口已迁入 lib/tiantian.js，由本进程直接向数据源取数。
+// TiantianFundApi 中用到的六个数据接口已迁入 lib/tiantian.js；另加一个 AI 基金解读兜底接口。
 const tiantian = createTiantianClient({ timeoutMs: UPSTREAM_TIMEOUT_MS });
 const UPSTREAM_CALLS = Object.freeze({
   jjxqy1_2: tiantian.getFundOverview, // 基金概况、阶段涨幅、特色数据
@@ -27,11 +50,15 @@ const UPSTREAM_CALLS = Object.freeze({
   fundSearch: tiantian.searchFunds, // 基金搜索联想
   myQQStock: tiantian.getStockQuotes, // 腾讯股票行情（批量实时涨跌）
   mySinaFundValuation: tiantian.getSinaFundValuations, // 新浪基金估值（批量）
+  fundInterpretationV2: tiantian.getFundInterpretation, // AI 秒懂基金兜底
 });
 
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const DATA_DIR = path.resolve(__dirname, 'data');
 const WATCHLIST_FILE = path.join(DATA_DIR, 'watchlist.json');
+const PURCHASES_FILE = path.join(DATA_DIR, 'purchases.json');
+const MARKS_FILE = path.join(DATA_DIR, 'marks.json');
+const NOTES_FILE = path.join(DATA_DIR, 'notes.json');
 
 const DEFAULT_CODES = [
   '025687',
@@ -226,6 +253,7 @@ async function fetchFundRow(code, refresh) {
       dayGrowth: null,
       isMoneyFund: false,
       dailyGrowth: [],
+      stdDev90d: null,
       historyTotal: 0,
       growth: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
       growthSource: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
@@ -236,6 +264,10 @@ async function fetchFundRow(code, refresh) {
       sinaValuation: null,
       highlight: null,
       trade: null,
+      relatedThemes: [],
+      aiSummary: null,
+      marks: [],
+      note: null,
       available: false,
       warnings,
     };
@@ -243,6 +275,18 @@ async function fetchFundRow(code, refresh) {
 
   if (!row.available && warnings.length === 0) {
     warnings.push('未找到该基金的数据，请检查基金代码');
+  }
+  if (!row.aiSummary) {
+    try {
+      const interpretation = await fetchUpstream(
+        'fundInterpretationV2',
+        { fundCode: code },
+        options,
+      );
+      row.aiSummary = extractFundInterpretation(interpretation);
+    } catch {
+      // AI 解读是可选补充数据；失败时保持 null，不影响基金主数据。
+    }
   }
   row.warnings = warnings;
   return row;
@@ -278,6 +322,160 @@ function saveWatchlist() {
     })
     .catch((err) => logError('写入自选列表失败', err));
   return persistChain;
+}
+
+// ---------------------------------------------------------------------------
+// 购买记录持久化（日期只存本地，不参与上游请求）
+// ---------------------------------------------------------------------------
+
+let purchases = Object.create(null);
+let purchasePersistChain = Promise.resolve();
+
+async function loadPurchases() {
+  try {
+    const raw = await fsp.readFile(PURCHASES_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    purchases = normalizePurchases(parsed?.purchases ?? parsed);
+  } catch (err) {
+    if (err.code !== 'ENOENT') logError('读取购买记录失败，将使用空记录', err);
+    purchases = Object.create(null);
+  }
+}
+
+function savePurchases() {
+  const snapshot = serializePurchases(purchases);
+  purchasePersistChain = purchasePersistChain
+    .then(async () => {
+      await fsp.mkdir(DATA_DIR, { recursive: true });
+      await fsp.writeFile(PURCHASES_FILE, snapshot, 'utf8');
+    })
+    .catch((err) => logError('写入购买记录失败', err));
+  return purchasePersistChain;
+}
+
+async function handlePurchasePut(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const body = await readJsonBody(req);
+  let entry;
+  try {
+    entry = normalizePurchaseInput(body, { now: formatLocalDateTime() });
+  } catch (err) {
+    if (err instanceof PurchaseInputError) throw new HttpError(400, err.message);
+    throw err;
+  }
+
+  if (!entry.entries.length) delete purchases[code];
+  else purchases[code] = entry;
+  await savePurchases();
+  sendJson(res, 200, { code, purchase: purchases[code] || null });
+}
+
+async function handlePurchaseDelete(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const existed = Boolean(purchases[code]);
+  delete purchases[code];
+  if (existed) await savePurchases();
+  sendJson(res, 200, { code, purchase: null, removed: existed });
+}
+
+// ---------------------------------------------------------------------------
+// 基金 emoji 标记持久化
+// ---------------------------------------------------------------------------
+
+let fundMarks = Object.create(null);
+let marksPersistChain = Promise.resolve();
+
+async function loadMarks() {
+  try {
+    const raw = await fsp.readFile(MARKS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    fundMarks = normalizeMarkMap(parsed?.marks ?? parsed);
+  } catch (err) {
+    if (err.code !== 'ENOENT') logError('读取基金标记失败，将使用空标记', err);
+    fundMarks = Object.create(null);
+  }
+}
+
+function saveMarks() {
+  const snapshot = serializeMarks(fundMarks);
+  marksPersistChain = marksPersistChain
+    .then(async () => {
+      await fsp.mkdir(DATA_DIR, { recursive: true });
+      await fsp.writeFile(MARKS_FILE, snapshot, 'utf8');
+    })
+    .catch((err) => logError('写入基金标记失败', err));
+  return marksPersistChain;
+}
+
+async function handleMarksPut(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const body = await readJsonBody(req);
+  const list = normalizeMarks(body?.marks);
+  if (list.length) fundMarks[code] = list;
+  else delete fundMarks[code];
+  await saveMarks();
+  sendJson(res, 200, { code, marks: fundMarks[code] || [] });
+}
+
+async function handleMarksDelete(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const existed = Boolean(fundMarks[code]);
+  delete fundMarks[code];
+  if (existed) await saveMarks();
+  sendJson(res, 200, { code, marks: [], removed: existed });
+}
+
+// ---------------------------------------------------------------------------
+// 基金备注持久化
+// ---------------------------------------------------------------------------
+
+let fundNotes = Object.create(null);
+let notesPersistChain = Promise.resolve();
+
+async function loadNotes() {
+  try {
+    const raw = await fsp.readFile(NOTES_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    fundNotes = normalizeNotes(parsed?.notes ?? parsed);
+  } catch (err) {
+    if (err.code !== 'ENOENT') logError('读取基金备注失败，将使用空备注', err);
+    fundNotes = Object.create(null);
+  }
+}
+
+function saveNotes() {
+  const snapshot = serializeNotes(fundNotes);
+  notesPersistChain = notesPersistChain
+    .then(async () => {
+      await fsp.mkdir(DATA_DIR, { recursive: true });
+      await fsp.writeFile(NOTES_FILE, snapshot, 'utf8');
+    })
+    .catch((err) => logError('写入基金备注失败', err));
+  return notesPersistChain;
+}
+
+async function handleNotePut(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const body = await readJsonBody(req);
+  let note;
+  try {
+    note = normalizeNote(body?.note);
+  } catch (err) {
+    if (err instanceof NoteInputError) throw new HttpError(400, err.message);
+    throw err;
+  }
+  if (note) fundNotes[code] = note;
+  else delete fundNotes[code];
+  await saveNotes();
+  sendJson(res, 200, { code, note: fundNotes[code] || null });
+}
+
+async function handleNoteDelete(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const existed = Boolean(fundNotes[code]);
+  delete fundNotes[code];
+  if (existed) await saveNotes();
+  sendJson(res, 200, { code, note: null, removed: existed });
 }
 
 function readJsonBody(req, limit = 16 * 1024) {
@@ -342,6 +540,7 @@ async function handleFunds(req, res, url) {
         dayGrowth: null,
         isMoneyFund: false,
         dailyGrowth: [],
+        stdDev90d: null,
         historyTotal: 0,
         growth: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
         growthSource: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
@@ -352,6 +551,10 @@ async function handleFunds(req, res, url) {
         sinaValuation: null,
         highlight: null,
         trade: null,
+        relatedThemes: [],
+        aiSummary: null,
+        marks: [],
+        note: null,
         available: false,
         warnings: [`加载失败：${err.message || '未知错误'}`],
       };
@@ -361,6 +564,9 @@ async function handleFunds(req, res, url) {
   const valuation = await fetchSinaValuations(codes, refresh);
   for (const row of rows) {
     row.sinaValuation = valuation.byCode.get(row.code) || null;
+    row.purchase = purchases[row.code] || null;
+    row.marks = fundMarks[row.code] || [];
+    row.note = fundNotes[row.code] || null;
   }
 
   sendJson(res, 200, {
@@ -570,12 +776,32 @@ async function handleWatchlistAdd(req, res) {
 
 async function handleWatchlistRemove(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-  if (!watchlist.includes(code)) {
-    return sendJson(res, 200, { codes: watchlist, removed: [] });
+  const removed = watchlist.includes(code);
+  if (removed) {
+    watchlist = watchlist.filter((item) => item !== code);
+    await saveWatchlist();
   }
-  watchlist = watchlist.filter((item) => item !== code);
-  await saveWatchlist();
-  sendJson(res, 200, { codes: watchlist, removed: [code] });
+
+  const cleared = {
+    purchases: Boolean(purchases[code]),
+    marks: Boolean(fundMarks[code]),
+    note: Boolean(fundNotes[code]),
+  };
+  delete purchases[code];
+  delete fundMarks[code];
+  delete fundNotes[code];
+
+  const writes = [];
+  if (cleared.purchases) writes.push(savePurchases());
+  if (cleared.marks) writes.push(saveMarks());
+  if (cleared.note) writes.push(saveNotes());
+  if (writes.length) await Promise.all(writes);
+
+  sendJson(res, 200, {
+    codes: watchlist,
+    removed: removed ? [code] : [],
+    cleared,
+  });
 }
 
 async function handleApi(req, res, url, pathname) {
@@ -613,6 +839,57 @@ async function handleApi(req, res, url, pathname) {
   if (pathname === '/api/valuation') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
     return handleValuation(req, res, url);
+  }
+
+  if (pathname === '/api/purchases') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return sendJson(res, 200, { purchases });
+  }
+
+  const purchaseMatch = /^\/api\/purchases\/([^/]+)$/.exec(pathname);
+  if (purchaseMatch) {
+    if (req.method === 'PUT') return handlePurchasePut(req, res, purchaseMatch[1]);
+    if (req.method === 'DELETE') return handlePurchaseDelete(req, res, purchaseMatch[1]);
+    if (req.method === 'GET') {
+      const code = purchaseMatch[1];
+      if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+      return sendJson(res, 200, { code, purchase: purchases[code] || null });
+    }
+    throw new HttpError(405, '不支持的请求方法');
+  }
+
+  if (pathname === '/api/marks') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return sendJson(res, 200, { marks: fundMarks });
+  }
+
+  const marksMatch = /^\/api\/marks\/([^/]+)$/.exec(pathname);
+  if (marksMatch) {
+    if (req.method === 'PUT') return handleMarksPut(req, res, marksMatch[1]);
+    if (req.method === 'DELETE') return handleMarksDelete(req, res, marksMatch[1]);
+    if (req.method === 'GET') {
+      const code = marksMatch[1];
+      if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+      return sendJson(res, 200, { code, marks: fundMarks[code] || [] });
+    }
+    throw new HttpError(405, '不支持的请求方法');
+  }
+
+  if (pathname === '/api/notes') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return sendJson(res, 200, { notes: fundNotes });
+  }
+
+  const notesMatch = /^\/api\/notes\/([^/]+)$/.exec(pathname);
+  if (notesMatch) {
+    if (req.method === 'PUT') return handleNotePut(req, res, notesMatch[1]);
+    if (req.method === 'DELETE') return handleNoteDelete(req, res, notesMatch[1]);
+    if (req.method === 'GET') {
+      const code = notesMatch[1];
+      if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+      return sendJson(res, 200, { code, note: fundNotes[code] || null });
+    }
+    throw new HttpError(405, '不支持的请求方法');
   }
 
   if (pathname === '/api/watchlist') {
@@ -726,11 +1003,16 @@ function createServer() {
 
 async function start() {
   await loadWatchlist();
+  await loadPurchases();
+  await loadMarks();
+  await loadNotes();
   const server = createServer();
   server.listen(PORT, HOST, () => {
     console.log(`基金数据看板已启动：http://${HOST}:${PORT}`);
     console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 6 个数据接口，无需先启动 3000 端口）');
-    console.log(`自选基金 ${watchlist.length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`);
+    console.log(
+      `自选基金 ${watchlist.length} 只，购买记录 ${Object.keys(purchases).length} 只，标记 ${Object.keys(fundMarks).length} 只，备注 ${Object.keys(fundNotes).length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`,
+    );
   });
   const shutdown = (signal) => {
     console.log(`\n收到 ${signal}，正在关闭…`);

@@ -6,6 +6,9 @@
     sort: { key: null, direction: 1 },
     filter: '',
     category: 'all',
+    markFilter: new Set(),
+    themeFilter: new Set(),
+    removeTarget: null,
     suggestions: [],
     activeSuggestion: -1,
     loading: false,
@@ -14,6 +17,13 @@
     messageTimer: null,
     searchTimer: null,
     searchSeq: 0,
+    purchaseDialog: {
+      code: null,
+      entries: [],
+      stored: false,
+      saving: false,
+      saved: false,
+    },
     growth: {
       code: null,
       pageSize: 30,
@@ -39,6 +49,11 @@
     filterInput: document.getElementById('fundFilter'),
     clearFilter: document.getElementById('clearFilter'),
     categoryFilters: document.getElementById('categoryFilters'),
+    markFilters: document.getElementById('markFilters'),
+    clearMarkFilter: document.getElementById('clearMarkFilter'),
+    themeFilterBar: document.getElementById('themeFilterBar'),
+    themeFilterChips: document.getElementById('themeFilterChips'),
+    clearThemeFilter: document.getElementById('clearThemeFilter'),
     growthDialog: document.getElementById('growthDialog'),
     growthDialogTitle: document.getElementById('growthDialogTitle'),
     growthDialogMeta: document.getElementById('growthDialogMeta'),
@@ -57,6 +72,40 @@
     tradeDialogMeta: document.getElementById('tradeDialogMeta'),
     tradeDialogBody: document.getElementById('tradeDialogBody'),
     tradeDialogClose: document.getElementById('tradeDialogClose'),
+    purchaseDialog: document.getElementById('purchaseDialog'),
+    purchaseDialogTitle: document.getElementById('purchaseDialogTitle'),
+    purchaseDialogMeta: document.getElementById('purchaseDialogMeta'),
+    purchaseDialogClose: document.getElementById('purchaseDialogClose'),
+    purchaseStatus: document.getElementById('purchaseStatus'),
+    purchaseAddForm: document.getElementById('purchaseAddForm'),
+    purchaseAt: document.getElementById('purchaseAt'),
+    purchaseFormMessage: document.getElementById('purchaseFormMessage'),
+    purchaseList: document.getElementById('purchaseList'),
+    purchaseCancel: document.getElementById('purchaseCancel'),
+    purchaseSave: document.getElementById('purchaseSave'),
+    noteDialog: document.getElementById('noteDialog'),
+    noteDialogTitle: document.getElementById('noteDialogTitle'),
+    noteDialogMeta: document.getElementById('noteDialogMeta'),
+    noteDialogClose: document.getElementById('noteDialogClose'),
+    noteForm: document.getElementById('noteForm'),
+    noteText: document.getElementById('noteText'),
+    noteCount: document.getElementById('noteCount'),
+    noteMessage: document.getElementById('noteMessage'),
+    noteDelete: document.getElementById('noteDelete'),
+    noteCancel: document.getElementById('noteCancel'),
+    noteSave: document.getElementById('noteSave'),
+    removeDialog: document.getElementById('removeDialog'),
+    removeDialogTitle: document.getElementById('removeDialogTitle'),
+    removeDialogBody: document.getElementById('removeDialogBody'),
+    removeDialogClose: document.getElementById('removeDialogClose'),
+    removeCancel: document.getElementById('removeCancel'),
+    removeConfirm: document.getElementById('removeConfirm'),
+    aiDialog: document.getElementById('aiDialog'),
+    aiDialogTitle: document.getElementById('aiDialogTitle'),
+    aiDialogMeta: document.getElementById('aiDialogMeta'),
+    aiDialogClose: document.getElementById('aiDialogClose'),
+    aiDialogThemes: document.getElementById('aiDialogThemes'),
+    aiDialogBody: document.getElementById('aiDialogBody'),
     holdingsDialog: document.getElementById('holdingsDialog'),
     holdingsDialogTitle: document.getElementById('holdingsDialogTitle'),
     holdingsDialogMeta: document.getElementById('holdingsDialogMeta'),
@@ -84,6 +133,14 @@
     stock: '股基',
     bond: '债基',
   });
+  const purchaseCalc =
+    typeof FundPurchaseCalc === 'object' && FundPurchaseCalc ? FundPurchaseCalc : null;
+  const MARK_DEFS = Object.freeze([
+    { key: 'heart', emoji: '❤️', name: '爱心' },
+    { key: 'shield', emoji: '🛡️', name: '盾牌' },
+    { key: 'lift', emoji: '🏋🏿', name: '举重' },
+    { key: 'money', emoji: '💸', name: '金钱' },
+  ]);
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -189,6 +246,81 @@
     return '';
   }
 
+  function ownedEntries(row) {
+    const entries = Array.isArray(row?.purchase?.entries)
+      ? row.purchase.entries
+      : Array.isArray(row?.purchase?.dates)
+        ? row.purchase.dates
+        : [];
+    return entries.filter((entry) => typeof entry === 'string' && entry);
+  }
+
+  function computePurchaseView(row, entries = ownedEntries(row)) {
+    const uniqueEntries = [...new Set(entries)].sort();
+    if (!purchaseCalc) {
+      return { entries: uniqueEntries, active: false, lots: [], summary: null };
+    }
+    const lots = purchaseCalc.calculateLots(uniqueEntries, row?.trade || null, new Date());
+    return {
+      entries: uniqueEntries,
+      active: Boolean(row?.purchase?.active && uniqueEntries.length),
+      lots,
+      summary: purchaseCalc.summarizeLots(lots),
+    };
+  }
+
+  function feeToneClass(rate) {
+    return `fee-tier--${purchaseCalc ? purchaseCalc.feeTone(rate) : 'unknown'}`;
+  }
+
+  function makeFeeChip(rate, text, extraClass = '') {
+    const chip = el(
+      'span',
+      `fee-tier ${feeToneClass(rate)}${extraClass ? ` ${extraClass}` : ''}`,
+      text,
+    );
+    return chip;
+  }
+
+  function currentFeeText(view) {
+    const summary = view?.summary;
+    if (!summary || summary.currentRate === null) return '费率未知';
+    const prefix = summary.multipleRates ? '当前最高' : '当前';
+    return `${prefix} ${purchaseCalc.formatRate(summary.currentRate)}`;
+  }
+
+  function nextFeeText(view) {
+    const summary = view?.summary;
+    if (!summary || summary.currentRate === null) return '';
+    if (summary.currentRate <= 0) return '已免赎回费';
+    if (summary.nextDays === null || summary.nextRate === null) return '暂无更低档位';
+    const prefix = view.lots.length > 1 ? '首笔 ' : '';
+    return `${summary.nextDays} 天后 ${prefix}${purchaseCalc.formatRate(summary.nextRate)}`;
+  }
+
+  function formatEffectiveDate(dateText) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateText || ''));
+    if (!match) return '';
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const prefix = year === new Date().getFullYear() ? '' : `${year}年`;
+    return `${prefix}${month}月${day}日`;
+  }
+
+  function effectiveText(tier) {
+    if (!tier?.applyDate) return '';
+    return `${formatEffectiveDate(tier.applyDate)} 15:00后`;
+  }
+
+  function formatPurchaseFull(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(
+      String(value || ''),
+    );
+    if (!match) return String(value || '');
+    return `${match[1]}/${match[2]}/${match[3]} ${match[4]}:${match[5]}:${match[6] || '00'}`;
+  }
+
   function trend(value) {
     if (!isNum(value)) return 'na';
     if (value > 0) return 'up';
@@ -279,14 +411,45 @@
     return isNum(stock) && stock > 0 ? 'stock' : 'bond';
   }
 
-  function getFilteredRows() {
+  function getCategoryFilteredRows() {
     const rows = getKeywordFilteredRows();
     if (state.category === 'all') return rows;
     return rows.filter((row) => categoryOf(row) === state.category);
   }
 
+  function selectedMarkLabels() {
+    return MARK_DEFS.filter((mark) => state.markFilter.has(mark.key)).map(
+      (mark) => mark.emoji,
+    );
+  }
+
+  function getFilteredRows() {
+    const rows = getCategoryFilteredRows();
+    let filtered = rows;
+    if (state.markFilter.size) {
+      filtered = filtered.filter((row) =>
+        (Array.isArray(row.marks) ? row.marks : []).some((key) =>
+          state.markFilter.has(key),
+        ),
+      );
+    }
+    if (state.themeFilter.size) {
+      filtered = filtered.filter((row) =>
+        (Array.isArray(row.relatedThemes) ? row.relatedThemes : []).some(
+          (theme) => state.themeFilter.has(theme.name),
+        ),
+      );
+    }
+    return filtered;
+  }
+
   function hasActiveFilters() {
-    return Boolean(filterTokens().length) || state.category !== 'all';
+    return (
+      Boolean(filterTokens().length) ||
+      state.category !== 'all' ||
+      state.markFilter.size > 0 ||
+      state.themeFilter.size > 0
+    );
   }
 
   function sortValue(row, key) {
@@ -295,6 +458,17 @@
     if (key === 'dayGrowth') return isNum(row.dayGrowth) ? row.dayGrowth : null;
     if (key === 'valuationChangePct') {
       return isNum(row.sinaValuation?.changePct) ? row.sinaValuation.changePct : null;
+    }
+    if (key === 'stdDev90d') {
+      return isNum(row.stdDev90d?.value) ? row.stdDev90d.value : null;
+    }
+    if (key === 'bondInterestRate') {
+      return isNum(row.bondAllocation?.interestRate)
+        ? row.bondAllocation.interestRate
+        : null;
+    }
+    if (key === 'bondCredit') {
+      return isNum(row.bondAllocation?.credit) ? row.bondAllocation.credit : null;
     }
     const value = row.growth ? row.growth[key] : null;
     return isNum(value) ? value : null;
@@ -324,12 +498,28 @@
 
   function updateSortIndicators() {
     for (const th of els.table.querySelectorAll('thead th[aria-sort]')) {
-      const btn = th.querySelector('button[data-sort]');
-      if (!btn) continue;
-      const active = btn.dataset.sort === state.sort.key;
+      const buttons = [...th.querySelectorAll('button[data-sort]')];
+      if (!buttons.length) continue;
+      const activeButton = buttons.find(
+        (button) => button.dataset.sort === state.sort.key,
+      );
+      for (const button of buttons) {
+        const active = button === activeButton;
+        button.classList.toggle('is-sorted', active);
+        if (active) {
+          button.dataset.direction =
+            state.sort.direction === 1 ? 'ascending' : 'descending';
+        } else {
+          delete button.dataset.direction;
+        }
+      }
       th.setAttribute(
         'aria-sort',
-        active ? (state.sort.direction === 1 ? 'ascending' : 'descending') : 'none',
+        activeButton
+          ? state.sort.direction === 1
+            ? 'ascending'
+            : 'descending'
+          : 'none',
       );
     }
   }
@@ -498,6 +688,24 @@
     return td;
   }
 
+  function makeStdDevCell(row) {
+    const td = el('td', 'num col-volatility');
+    td.dataset.label = '90日标准差';
+    const stat = row.stdDev90d;
+    if (!stat || !isNum(stat.value)) {
+      const empty = el('span', 'na', '—');
+      empty.title = row.isMoneyFund
+        ? '货币基金不适用日涨跌幅口径，暂无 90 日标准差'
+        : '近 90 个交易日日涨跌幅数据不足';
+      td.append(empty);
+      return td;
+    }
+    const value = el('span', 'stddev-value', formatUnsignedPercent(stat.value));
+    value.title = `近 ${stat.days} 个交易日（${stat.startDate} 至 ${stat.endDate}）日涨跌幅的样本标准差（未年化），数值越小波动越低`;
+    td.append(value);
+    return td;
+  }
+
   function makeBondAllocationCell(bond, row) {
     const td = el('td', 'col-bond');
     td.dataset.label = '券种分类';
@@ -613,9 +821,274 @@
     return td;
   }
 
+  function makeAllocationFeatureCell(row) {
+    const td = el('td', 'col-alloc-feature');
+    td.dataset.label = '资产配置 / 特色数据';
+    const allocationTd = makeAllocationCell(row.allocation);
+    const featureTd = makeHighlightCell(row.highlight);
+    const combined = el('div', 'alloc-feature-combined');
+    const allocationBlock = el('div', 'alloc-feature-block');
+    allocationBlock.append(...allocationTd.childNodes);
+    const featureBlock = el('div', 'alloc-feature-block feature-block');
+    featureBlock.append(...featureTd.childNodes);
+    combined.append(allocationBlock, featureBlock);
+    td.append(combined);
+    return td;
+  }
+
+  function makeOwnedCell(row, view) {
+    const td = el('td', 'col-owned');
+    td.dataset.label = '持有';
+    const wrap = el('div', 'owned-cell');
+    const label = el('label', 'owned-toggle');
+    const checkbox = el('input', 'owned-checkbox');
+    checkbox.type = 'checkbox';
+    checkbox.dataset.ownedCode = row.code;
+    checkbox.checked = Boolean(view?.active);
+    checkbox.setAttribute(
+      'aria-label',
+      view?.active
+        ? `已持有 ${row.name || row.code}，取消勾选会清空该基金的全部购买记录`
+        : `记录 ${row.name || row.code} 的购买时间并标记为持有`,
+    );
+    checkbox.title = view?.active
+      ? '取消勾选会清空该基金的全部购买记录'
+      : '勾选后可记录购买时间';
+    label.append(checkbox);
+    wrap.append(label);
+
+    const count = view?.entries?.length || 0;
+    if (count) {
+      const countBtn = el('button', 'purchase-count', `${count} 笔`);
+      countBtn.type = 'button';
+      countBtn.dataset.purchaseCode = row.code;
+      countBtn.setAttribute('aria-haspopup', 'dialog');
+      countBtn.setAttribute('aria-controls', 'purchaseDialog');
+      countBtn.setAttribute(
+        'aria-label',
+        `查看 ${row.name || row.code} 的 ${count} 笔购买记录`,
+      );
+      countBtn.title = `${count} 笔购买记录，点击管理`;
+      if (!view.active) countBtn.classList.add('is-inactive');
+      wrap.append(countBtn);
+    }
+
+    td.append(wrap);
+    return td;
+  }
+
+  function makeTradeCell(row, view) {
+    const td = el('td', 'col-trade');
+    td.dataset.label = '卖出费 / 限购';
+    if (!row.trade) {
+      td.classList.add('na');
+      td.textContent = '—';
+      return td;
+    }
+    const stack = el('div', 'trade-stack');
+    if (row.trade) {
+      const tradeBtn = el('button', 'trade-summary');
+      const feeBadge = redemptionFeeBadge(row.trade);
+      const purchaseBadge = purchaseLimitSummary(row.trade);
+      tradeBtn.type = 'button';
+      tradeBtn.dataset.tradeCode = row.code;
+      tradeBtn.setAttribute('aria-haspopup', 'dialog');
+      tradeBtn.setAttribute('aria-controls', 'tradeDialog');
+      tradeBtn.setAttribute('aria-describedby', 'tradePreview');
+      tradeBtn.setAttribute(
+        'aria-label',
+        `${feeBadge} ${purchaseBadge}，点击查看完整交易规则：${row.name || row.code}`,
+      );
+      tradeBtn.append(
+        el('span', 'trade-fee', feeBadge),
+        el('span', `trade-limit${purchaseBadgeClass(row.trade)}`, purchaseBadge),
+      );
+      stack.append(tradeBtn);
+    }
+
+    td.append(stack);
+    return td;
+  }
+
+  function makePurchaseRecordsCell(row, view) {
+    const td = el('td', 'col-purchase');
+    td.dataset.label = '购买记录 / 赎回费';
+    const entries = view?.entries || [];
+    if (!entries.length) {
+      const empty = el('button', 'purchase-records-trigger is-empty');
+      empty.type = 'button';
+      empty.dataset.purchaseCode = row.code;
+      empty.setAttribute('aria-haspopup', 'dialog');
+      empty.setAttribute('aria-controls', 'purchaseDialog');
+      empty.title = '点击添加购买时间并打开购买记录';
+      empty.append(
+        el('span', 'na', '—'),
+        el('span', 'visually-hidden', '暂无购买记录，点击添加'),
+      );
+      td.classList.add('na');
+      td.append(empty);
+      return td;
+    }
+
+    const trigger = el('button', 'purchase-records-trigger');
+    trigger.type = 'button';
+    trigger.dataset.purchaseCode = row.code;
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-controls', 'purchaseDialog');
+    trigger.title = `${entries.length} 笔购买记录，点击打开并管理`;
+
+    const list = el('span', 'purchase-records');
+    const lots = [...view.lots].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    for (const lot of lots) {
+      const item = el('span', 'purchase-record');
+      const date = el('time', 'purchase-record-date', formatPurchaseFull(lot.at));
+      date.dateTime = lot.at;
+      date.title = formatPurchaseFull(lot.at);
+      item.append(date);
+
+      if (lot.current) {
+        if (lot.next) {
+          const nextLine = el('div', 'purchase-record-tier');
+          nextLine.title = effectiveText(lot.next);
+          nextLine.append(
+            makeFeeChip(
+              lot.next.rate,
+              purchaseCalc.formatRate(lot.next.rate),
+              'is-inline',
+            ),
+            el('span', null, `，${lot.next.daysUntil}天后15:00售出`),
+          );
+          item.append(nextLine);
+        } else {
+          item.append(
+            el(
+              'div',
+              'purchase-record-sell',
+              lot.current.rate <= 0 ? '当前已免手续费' : '暂无更低档位',
+            ),
+          );
+        }
+
+        if (lot.current.rate > 0 && lot.free && lot.next?.rate !== 0) {
+          const freeLine = el('div', 'purchase-record-tier');
+          freeLine.title = effectiveText(lot.free);
+          freeLine.append(
+            makeFeeChip(lot.free.rate, purchaseCalc.formatRate(lot.free.rate), 'is-inline'),
+            el('span', null, `，${lot.free.daysUntil}天后15:00售出`),
+          );
+          item.append(freeLine);
+        }
+      } else {
+        item.append(el('div', 'purchase-record-sell', '暂无卖出规则，费率未知'));
+      }
+
+      list.append(item);
+    }
+
+    trigger.append(
+      list,
+      el('span', 'visually-hidden', `点击打开 ${row.name || row.code} 的购买记录`),
+    );
+    td.append(trigger);
+    return td;
+  }
+
+  function makeThemeChips(themes, className = 'fund-themes', { interactive = true } = {}) {
+    const wrap = el('div', className);
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', '相关主题');
+    for (const theme of themes) {
+      const name =
+        typeof theme === 'string' ? theme : String(theme?.name || '').trim();
+      if (!name) continue;
+      const chip = el(interactive ? 'button' : 'span', 'fund-theme', name);
+      if (interactive) {
+        chip.type = 'button';
+        chip.dataset.themeName = name;
+        const active = state.themeFilter.has(name);
+        chip.setAttribute('aria-pressed', String(active));
+        chip.classList.toggle('is-active', active);
+        chip.setAttribute(
+          'aria-label',
+          `${active ? '取消' : '筛选'}主题：${name}`,
+        );
+        chip.title = active ? `取消“${name}”主题筛选` : `筛选包含“${name}”的基金`;
+      } else {
+        chip.classList.add('is-static');
+      }
+      wrap.append(chip);
+    }
+    return wrap;
+  }
+
+  function makeMarkButtons(row) {
+    const marks = Array.isArray(row.marks) ? row.marks : [];
+    const wrap = el('div', 'fund-marks');
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', '基金标记');
+    for (const mark of MARK_DEFS) {
+      const active = marks.includes(mark.key);
+      const button = el('button', 'mark-toggle');
+      button.type = 'button';
+      button.dataset.markCode = row.code;
+      button.dataset.markKey = mark.key;
+      button.setAttribute('aria-pressed', String(active));
+      const emoji = el('span', 'mark-emoji', mark.emoji);
+      emoji.setAttribute('aria-hidden', 'true');
+      button.append(
+        emoji,
+        el(
+          'span',
+          'visually-hidden',
+          `${active ? '取消' : '添加'} ${mark.name} 标记：${row.name || row.code}`,
+        ),
+      );
+      button.title = active
+        ? `取消 ${mark.emoji} 标记`
+        : `添加 ${mark.emoji} 标记`;
+      if (active) button.classList.add('is-active');
+      wrap.append(button);
+    }
+    return wrap;
+  }
+
+  function makeNoteButton(row) {
+    const note = typeof row.note === 'string' ? row.note.trim() : '';
+    const button = el('button', `note-chip${note ? ' has-note' : ''}`);
+    button.type = 'button';
+    button.dataset.noteCode = row.code;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'noteDialog');
+    if (note) {
+      const preview = note.replace(/\s+/g, ' ');
+      button.append(
+        el('span', 'note-chip-label', '备注'),
+        el(
+          'span',
+          'note-preview',
+          preview.length > 60 ? `${preview.slice(0, 60)}…` : preview,
+        ),
+      );
+      button.title = note;
+      button.setAttribute(
+        'aria-label',
+        `编辑 ${row.name || row.code} 的备注：${preview}`,
+      );
+    } else {
+      button.append(el('span', 'note-chip-label', '＋ 备注'));
+      button.title = '添加备注';
+      button.setAttribute('aria-label', `为 ${row.name || row.code} 添加备注`);
+    }
+    return button;
+  }
+
   function buildRowElement(row, ranking) {
     const tr = el('tr');
     if (!row.available) tr.classList.add('is-unavailable');
+    const purchaseView = computePurchaseView(row);
+
+    // 持有（复选框 + 购买记录入口）
+    tr.append(makeOwnedCell(row, purchaseView));
 
     // 代码（行表头）
     const codeTh = el('th', 'col-code', row.code);
@@ -650,6 +1123,29 @@
       }
       nameTd.append(sub);
     }
+    const themes = Array.isArray(row.relatedThemes) ? row.relatedThemes : [];
+    if (themes.length || row.aiSummary?.text) {
+      const extras = el('div', 'fund-extras');
+      if (themes.length) extras.append(makeThemeChips(themes));
+      if (row.aiSummary?.text) {
+        const aiBtn = el('button', 'ai-chip', 'AI 秒懂');
+        aiBtn.type = 'button';
+        aiBtn.dataset.aiCode = row.code;
+        aiBtn.setAttribute('aria-haspopup', 'dialog');
+        aiBtn.setAttribute('aria-controls', 'aiDialog');
+        aiBtn.setAttribute(
+          'aria-label',
+          `查看 ${row.name || row.code} 的 AI 秒懂基金摘要`,
+        );
+        aiBtn.title = row.aiSummary.reportDate
+          ? `AI 秒懂基金（报告期 ${row.aiSummary.reportDate}）`
+          : 'AI 秒懂基金';
+        extras.append(aiBtn);
+      }
+      nameTd.append(extras);
+    }
+    nameTd.append(makeMarkButtons(row));
+    nameTd.append(makeNoteButton(row));
     tr.append(nameTd);
     tr.append(makeValuationCell(row));
 
@@ -707,7 +1203,8 @@
       }),
     );
 
-    tr.append(makeAllocationCell(row.allocation));
+    tr.append(makeStdDevCell(row));
+    tr.append(makeAllocationFeatureCell(row));
     tr.append(makeBondAllocationCell(row.bondAllocation, row));
 
     const navTd = el('td', 'col-navdate', row.navDate || '—');
@@ -715,33 +1212,8 @@
     if (!row.navDate) navTd.classList.add('na');
     tr.append(navTd);
 
-    const tradeTd = el('td', 'col-trade');
-    tradeTd.dataset.label = '卖出费 / 限购';
-    if (row.trade) {
-      const tradeBtn = el('button', 'trade-summary');
-      const feeBadge = redemptionFeeBadge(row.trade);
-      const purchaseBadge = purchaseLimitSummary(row.trade);
-      tradeBtn.type = 'button';
-      tradeBtn.dataset.tradeCode = row.code;
-      tradeBtn.setAttribute('aria-haspopup', 'dialog');
-      tradeBtn.setAttribute('aria-controls', 'tradeDialog');
-      tradeBtn.setAttribute('aria-describedby', 'tradePreview');
-      tradeBtn.setAttribute(
-        'aria-label',
-        `${feeBadge} ${purchaseBadge}，点击查看完整交易规则：${row.name || row.code}`,
-      );
-      tradeBtn.append(
-        el('span', 'trade-fee', feeBadge),
-        el('span', `trade-limit${purchaseBadgeClass(row.trade)}`, purchaseBadge),
-      );
-      tradeTd.append(tradeBtn);
-    } else {
-      tradeTd.classList.add('na');
-      tradeTd.textContent = '—';
-    }
-    tr.append(tradeTd);
-
-    tr.append(makeHighlightCell(row.highlight));
+    tr.append(makeTradeCell(row, purchaseView));
+    tr.append(makePurchaseRecordsCell(row, purchaseView));
 
     const actionTd = el('td', 'col-action');
     actionTd.dataset.label = '操作';
@@ -761,7 +1233,7 @@
   function makeStateRow(badge, title, description, action) {
     const tr = el('tr', 'state-row');
     const td = el('td');
-    td.colSpan = 17;
+    td.colSpan = 19;
     const box = el('div', 'empty-state');
     const icon = el('span', 'empty-badge', badge);
     icon.setAttribute('aria-hidden', 'true');
@@ -783,7 +1255,7 @@
     for (let i = 0; i < rowCount; i++) {
       const tr = el('tr', 'skeleton-row');
       const td = el('td');
-      td.colSpan = 17;
+      td.colSpan = 19;
       const cells = el('div', 'skeleton-cells');
       for (let j = 0; j < 8; j++) cells.append(el('span', 'skeleton-bar'));
       td.append(cells);
@@ -810,6 +1282,47 @@
     }
   }
 
+  function renderMarkFilters() {
+    const counts = Object.fromEntries(MARK_DEFS.map((mark) => [mark.key, 0]));
+    for (const row of getCategoryFilteredRows()) {
+      const rowMarks = Array.isArray(row.marks) ? row.marks : [];
+      for (const key of rowMarks) {
+        if (Object.prototype.hasOwnProperty.call(counts, key)) counts[key] += 1;
+      }
+    }
+    for (const mark of MARK_DEFS) {
+      const button = els.markFilters.querySelector(`button[data-mark="${mark.key}"]`);
+      if (!button) continue;
+      const active = state.markFilter.has(mark.key);
+      button.setAttribute('aria-pressed', String(active));
+      button.setAttribute(
+        'aria-label',
+        `${mark.emoji} ${mark.name}，${counts[mark.key]} 只基金${active ? '，已选中' : ''}`,
+      );
+      const countEl = button.querySelector('.mark-filter-count');
+      if (countEl) countEl.textContent = String(counts[mark.key]);
+    }
+    els.clearMarkFilter.hidden = state.markFilter.size === 0;
+  }
+
+  function renderThemeFilterBar() {
+    const active = state.themeFilter.size > 0;
+    els.themeFilterBar.hidden = !active;
+    if (!active) {
+      els.themeFilterChips.replaceChildren();
+      return;
+    }
+    els.themeFilterChips.replaceChildren();
+    for (const name of [...state.themeFilter].sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
+      const chip = el('button', 'theme-filter-chip', name);
+      chip.type = 'button';
+      chip.dataset.themeName = name;
+      chip.setAttribute('aria-label', `取消主题筛选：${name}`);
+      chip.title = `取消“${name}”主题筛选`;
+      els.themeFilterChips.append(chip);
+    }
+  }
+
   function setCategory(category) {
     if (!Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, category)) return;
     if (state.category === category) return;
@@ -833,10 +1346,55 @@
     els.filterInput.focus();
   }
 
+  function toggleMarkFilter(key) {
+    if (!MARK_DEFS.some((mark) => mark.key === key)) return;
+    if (state.markFilter.has(key)) state.markFilter.delete(key);
+    else state.markFilter.add(key);
+    renderTable();
+    renderSummary();
+  }
+
+  function clearMarkFilter() {
+    state.markFilter.clear();
+    renderTable();
+    renderSummary();
+    const first = els.markFilters.querySelector('button[data-mark]');
+    if (first) first.focus();
+  }
+
+  function toggleThemeFilter(name) {
+    const theme = String(name || '').trim();
+    if (!theme) return;
+    if (state.themeFilter.has(theme)) state.themeFilter.delete(theme);
+    else state.themeFilter.add(theme);
+    renderTable();
+    renderSummary();
+    const target = [...els.tbody.querySelectorAll('button[data-theme-name]')].find(
+      (button) => button.dataset.themeName === theme,
+    );
+    if (target) target.focus();
+    else {
+      const chip = [...els.themeFilterChips.querySelectorAll('button')].find(
+        (button) => button.dataset.themeName === theme,
+      );
+      if (chip) chip.focus();
+    }
+  }
+
+  function clearThemeFilter() {
+    state.themeFilter.clear();
+    renderTable();
+    renderSummary();
+    const first = els.tbody.querySelector('button[data-theme-name]');
+    if (first) first.focus();
+  }
+
   function clearAllFilters() {
     els.filterInput.value = '';
     state.filter = '';
     state.category = 'all';
+    state.markFilter.clear();
+    state.themeFilter.clear();
     els.clearFilter.hidden = true;
     renderTable();
     renderSummary();
@@ -846,13 +1404,46 @@
   function renderTable() {
     hideTradePreview();
     renderCategoryFilters();
+    renderMarkFilters();
+    renderThemeFilterBar();
     const rows = getSortedRows();
     els.tbody.replaceChildren();
     updateSortIndicators();
     if (!rows.length) {
       const query = state.filter.trim();
       const categoryLabel = state.category === 'all' ? '' : CATEGORY_LABELS[state.category];
-      if (state.rows.length && query && categoryLabel) {
+      const markLabel = selectedMarkLabels().join(' ');
+      const themeLabel = [...state.themeFilter].join('、');
+      if (state.rows.length && state.themeFilter.size) {
+        const conditions = [
+          query ? `搜索“${query}”` : '',
+          categoryLabel ? `“${categoryLabel}”分类` : '',
+          markLabel ? `标记 ${markLabel}` : '',
+          `主题“${themeLabel}”`,
+        ].filter(Boolean);
+        els.tbody.append(
+          makeStateRow(
+            '◎',
+            '没有匹配的主题',
+            `当前没有同时符合${conditions.join('、')}的自选基金，可以清除主题筛选或调整搜索/分类/标记。`,
+            { label: '清除主题筛选', onClick: clearThemeFilter },
+          ),
+        );
+      } else if (state.rows.length && state.markFilter.size) {
+        const conditions = [
+          query ? `搜索“${query}”` : '',
+          categoryLabel ? `“${categoryLabel}”分类` : '',
+          `标记 ${markLabel}`,
+        ].filter(Boolean);
+        els.tbody.append(
+          makeStateRow(
+            '◎',
+            '没有匹配的标记',
+            `当前没有同时符合${conditions.join('、')}的自选基金，可以清除标记筛选或调整搜索/分类。`,
+            { label: '清除标记筛选', onClick: clearMarkFilter },
+          ),
+        );
+      } else if (state.rows.length && query && categoryLabel) {
         els.tbody.append(
           makeStateRow(
             '⌕',
@@ -1341,6 +1932,400 @@
     if (!els.tradeDialog.open) els.tradeDialog.showModal();
   }
 
+  function setPurchaseFormMessage(text, kind = 'error') {
+    els.purchaseFormMessage.textContent = text;
+    els.purchaseFormMessage.className = text ? `form-message ${kind}` : 'form-message';
+  }
+
+  function purchaseRow() {
+    return state.rows.find((row) => row.code === state.purchaseDialog.code) || null;
+  }
+
+  function renderPurchaseDialog() {
+    const dialogState = state.purchaseDialog;
+    const row = purchaseRow();
+    if (!row || !purchaseCalc) return;
+    const view = computePurchaseView(row, dialogState.entries);
+    const now = purchaseCalc.localDateTimeString();
+    els.purchaseAt.max = now;
+
+    els.purchaseStatus.replaceChildren();
+    els.purchaseStatus.className = 'purchase-status';
+    const title = el(
+      'strong',
+      'purchase-status-title',
+      view.entries.length
+        ? `${row.purchase?.active ? '持有中' : '保存后标记为持有'} · 已记录 ${view.entries.length} 笔`
+        : '尚未记录购买时间',
+    );
+    els.purchaseStatus.append(title);
+
+    if (view.entries.length) {
+      const fees = el('div', 'purchase-status-fees');
+      fees.append(makeFeeChip(view.summary?.currentRate, currentFeeText(view)));
+      const nextText = nextFeeText(view);
+      if (nextText) {
+        fees.append(
+          view.summary?.nextRate === null || view.summary?.nextRate === undefined
+            ? el('span', 'purchase-next', nextText)
+            : makeFeeChip(view.summary.nextRate, nextText, 'is-next'),
+        );
+      }
+      els.purchaseStatus.append(fees);
+      const detail = view.summary?.currentCondition
+        ? `${view.summary.multipleRates ? '当前费率按最高档位显示；' : ''}${view.summary.currentCondition}`
+        : '各笔购买记录分别按购买时间、确认日和持有天数计算当前档位与下一档。';
+      els.purchaseStatus.append(el('p', 'purchase-status-sub', detail));
+      const nextDateText = effectiveText(view.summary?.next);
+      if (nextDateText) {
+        els.purchaseStatus.append(
+          el('p', 'purchase-status-effective', `下一档生效：${nextDateText}`),
+        );
+      }
+      if (view.summary?.currentRate > 0 && view.summary.freeDays !== null) {
+        els.purchaseStatus.append(
+          el(
+            'p',
+            'purchase-status-free',
+            `${view.lots.length > 1 ? '全部份额' : '本笔'}免手续费：${view.summary.freeDays} 天后${
+              view.summary.freeApplyDate
+                ? `（${formatEffectiveDate(view.summary.freeApplyDate)} 15:00后）`
+                : ''
+            }`,
+          ),
+        );
+      } else if (view.summary?.currentRate > 0 && view.summary.hasFreeTier === false) {
+        els.purchaseStatus.append(
+          el('p', 'purchase-status-free', '该基金赎回费档位中没有 0% 档位。'),
+        );
+      }
+    } else {
+      els.purchaseStatus.classList.add('is-empty');
+      els.purchaseStatus.append(
+        el('p', 'purchase-status-sub', '添加购买时间后才能计算确认日、持有天数和当前赎回费档位。'),
+      );
+    }
+    if (!row.trade) {
+      els.purchaseStatus.append(
+        el('p', 'purchase-status-warning', '该基金暂无卖出规则数据，购买时间仍会保存，但无法计算费率档位。'),
+      );
+    }
+
+    els.purchaseList.replaceChildren();
+    if (!view.lots.length) {
+      els.purchaseList.append(
+        el('li', 'purchase-lot-empty', '还没有购买时间。选择日期和时分并点击“添加时间”，可以记录多笔购买。'),
+      );
+    } else {
+      const lots = [...view.lots].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+      for (const lot of lots) {
+        const item = el('li', 'purchase-lot');
+        const info = el('div', 'purchase-lot-info');
+        info.append(
+          el('strong', 'purchase-lot-date', formatPurchaseFull(lot.at)),
+          el(
+            'span',
+            'purchase-lot-days',
+            lot.holdingDays === null ? '时间无效' : `持有 ${lot.holdingDays} 天`,
+          ),
+        );
+        if (lot.confirmationDate) {
+          const hints = [];
+          if (lot.cutoffApplied) hints.push('15:00 后顺延');
+          if (lot.weekendShifted) hints.push('周末顺延');
+          info.append(
+            el(
+              'span',
+              'purchase-lot-confirm',
+              `确认日 ${lot.confirmationDate.slice(5)}${hints.length ? `（${hints.join('，')}）` : '（15:00 前当日确认）'}`,
+            ),
+          );
+        }
+
+        const fees = el('div', 'purchase-lot-fees');
+        if (lot.current) {
+          const currentChip = makeFeeChip(
+            lot.current.rate,
+            `当前 ${purchaseCalc.formatRate(lot.current.rate)}`,
+          );
+          currentChip.title = lot.current.condition || '当前赎回费档位';
+          fees.append(currentChip);
+          if (lot.next) {
+            fees.append(el('span', 'purchase-lot-arrow', '→'));
+            const nextChip = makeFeeChip(
+              lot.next.rate,
+              `${lot.next.daysUntil} 天后 ${purchaseCalc.formatRate(lot.next.rate)}`,
+            );
+            nextChip.title = lot.next.condition || '下一赎回费档位';
+            fees.append(nextChip);
+            if (lot.next.applyDate) {
+              fees.append(
+                el(
+                  'span',
+                  'purchase-lot-effective',
+                  `${formatEffectiveDate(lot.next.applyDate)} 15:00后`,
+                ),
+              );
+            }
+          } else {
+            fees.append(
+              el(
+                'span',
+                'purchase-lot-no-next',
+                lot.current.rate <= 0 ? '已免赎回费' : '暂无更低档位',
+              ),
+            );
+          }
+          if (lot.current.rate > 0 && lot.free) {
+            if (lot.free.daysUntil > 0 && lot.next?.rate !== 0) {
+              fees.append(
+                el('span', 'purchase-lot-free', `${lot.free.daysUntil} 天后免手续费`),
+              );
+              if (lot.free.applyDate) {
+                fees.append(
+                  el(
+                    'span',
+                    'purchase-lot-effective is-free',
+                    `${formatEffectiveDate(lot.free.applyDate)} 15:00后`,
+                  ),
+                );
+              }
+            }
+          } else if (lot.current.rate > 0 && !lot.free) {
+            fees.append(el('span', 'purchase-lot-free', '无免手续费档位'));
+          }
+        } else {
+          fees.append(el('span', 'purchase-lot-no-next', '费率未知'));
+        }
+
+        const remove = el('button', 'purchase-lot-remove', '移除');
+        remove.type = 'button';
+        remove.dataset.removePurchase = lot.at;
+        remove.setAttribute(
+          'aria-label',
+          `移除 ${formatPurchaseFull(lot.at)} 的购买记录`,
+        );
+        item.append(info, fees, remove);
+        els.purchaseList.append(item);
+      }
+    }
+
+    const hasEntries = view.entries.length > 0;
+    els.purchaseSave.disabled = dialogState.saving || (!hasEntries && !dialogState.stored);
+    els.purchaseSave.textContent = dialogState.saving
+      ? '保存中…'
+      : hasEntries
+        ? '保存记录'
+        : '清空记录并取消持有';
+  }
+
+  function openPurchaseDialog(code) {
+    hideTradePreview();
+    if (!purchaseCalc) {
+      showMessage('购买记录计算模块加载失败，请刷新页面后重试。', 'error');
+      return;
+    }
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    const entries = ownedEntries(row);
+    state.purchaseDialog = {
+      code,
+      entries: [...entries].sort(),
+      stored: entries.length > 0,
+      saving: false,
+      saved: false,
+    };
+    els.purchaseDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    els.purchaseDialogMeta.textContent = [row.code, row.type, row.company]
+      .filter(Boolean)
+      .join(' · ');
+    const now = purchaseCalc.localDateTimeString();
+    els.purchaseAt.min = '1900-01-01T00:00';
+    els.purchaseAt.max = now;
+    els.purchaseAt.value = now;
+    setPurchaseFormMessage('');
+    renderPurchaseDialog();
+    if (!els.purchaseDialog.open) els.purchaseDialog.showModal();
+    window.setTimeout(() => {
+      if (els.purchaseDialog.open) els.purchaseAt.focus();
+    }, 0);
+  }
+
+  function validatePurchaseTime(value) {
+    const dialogState = state.purchaseDialog;
+    if (!value) return { error: '请选择购买日期和时分。' };
+    const parsed = purchaseCalc.parsePurchaseDateTime(value);
+    if (!parsed) return { error: '购买时间格式不正确，请重新选择。' };
+    const now = purchaseCalc.localDateTimeString();
+    if (parsed.text > now) return { error: '购买时间不能晚于当前时间。' };
+    if (dialogState.entries.includes(parsed.text)) {
+      return { error: '该时间已在记录中；同一秒的多笔按一笔记录。' };
+    }
+    if (dialogState.entries.length >= 100) {
+      return { error: '每只基金最多记录 100 笔购买时间。' };
+    }
+    return { value: parsed.text };
+  }
+
+  function addPurchaseTime() {
+    const value = els.purchaseAt.value;
+    const result = validatePurchaseTime(value);
+    if (result.error) {
+      setPurchaseFormMessage(result.error);
+      els.purchaseAt.focus();
+      return;
+    }
+    state.purchaseDialog.entries = [...state.purchaseDialog.entries, result.value].sort();
+    setPurchaseFormMessage('');
+    renderPurchaseDialog();
+    els.purchaseAt.value = purchaseCalc.localDateTimeString();
+    els.purchaseAt.focus();
+  }
+
+  async function savePurchaseRecords() {
+    const dialogState = state.purchaseDialog;
+    if (!dialogState.code || dialogState.saving) return;
+    if (!dialogState.entries.length && !dialogState.stored) return;
+    dialogState.saving = true;
+    els.purchaseSave.disabled = true;
+    els.purchaseSave.textContent = '保存中…';
+    try {
+      const response = await fetch(`/api/purchases/${encodeURIComponent(dialogState.code)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          active: dialogState.entries.length > 0,
+          entries: dialogState.entries,
+        }),
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* ignore */
+      }
+      if (!response.ok) throw new Error(data?.error || `保存失败（HTTP ${response.status}）`);
+
+      const row = purchaseRow();
+      if (row) row.purchase = data?.purchase || null;
+      dialogState.saved = true;
+      els.purchaseDialog.close();
+      renderTable();
+      renderSummary();
+      if (data?.purchase) {
+        showMessage(
+          `已保存 ${dialogState.code} 的 ${data.purchase.entries.length} 笔购买记录。`,
+          'success',
+        );
+      } else {
+        showMessage(`已清空 ${dialogState.code} 的购买记录并取消持有。`, 'info');
+      }
+    } catch (err) {
+      dialogState.saving = false;
+      renderPurchaseDialog();
+      setPurchaseFormMessage(err.message || '保存失败，请稍后重试。');
+    }
+  }
+
+  async function setOwnedActive(code, active, checkbox) {
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    if (active) {
+      openPurchaseDialog(code);
+      return;
+    }
+    const entries = ownedEntries(row);
+    if (!entries.length) {
+      checkbox.checked = false;
+      return;
+    }
+    checkbox.disabled = true;
+    try {
+      const response = await fetch(`/api/purchases/${encodeURIComponent(code)}`, {
+        method: 'DELETE',
+        headers: { Accept: 'application/json' },
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* ignore */
+      }
+      if (!response.ok) throw new Error(data?.error || `更新失败（HTTP ${response.status}）`);
+      row.purchase = null;
+      renderTable();
+      renderSummary();
+      showMessage(`已取消 ${code} 的持有，并清空 ${entries.length} 笔购买记录。`, 'info');
+    } catch (err) {
+      checkbox.disabled = false;
+      checkbox.checked = true;
+      showMessage(`更新持有状态失败：${err.message || '网络错误'}`, 'error');
+    }
+  }
+
+  async function toggleFundMark(code, key, button) {
+    const row = state.rows.find((item) => item.code === code);
+    const mark = MARK_DEFS.find((item) => item.key === key);
+    if (!row || !mark) return;
+    const marks = new Set(Array.isArray(row.marks) ? row.marks : []);
+    const wasActive = marks.has(key);
+    if (wasActive) marks.delete(key);
+    else marks.add(key);
+    const ordered = MARK_DEFS.filter((item) => marks.has(item.key)).map(
+      (item) => item.key,
+    );
+
+    button.disabled = true;
+    button.classList.toggle('is-active', !wasActive);
+    button.setAttribute('aria-pressed', String(!wasActive));
+    const assistive = button.querySelector('.visually-hidden');
+    if (assistive) {
+      assistive.textContent = `${wasActive ? '添加' : '取消'} ${mark.name} 标记：${row.name || row.code}`;
+    }
+    try {
+      const response = await fetch(`/api/marks/${encodeURIComponent(code)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ marks: ordered }),
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* ignore */
+      }
+      if (!response.ok) throw new Error(data?.error || `保存标记失败（HTTP ${response.status}）`);
+      row.marks = Array.isArray(data?.marks) ? data.marks : ordered;
+      renderTable();
+      renderSummary();
+      const nextButton = els.tbody.querySelector(
+        `button[data-mark-code="${code}"][data-mark-key="${key}"]`,
+      );
+      if (nextButton) nextButton.focus();
+      else {
+        const filterButton = els.markFilters.querySelector(
+          `button[data-mark="${key}"]`,
+        );
+        if (filterButton) filterButton.focus();
+      }
+    } catch (err) {
+      button.disabled = false;
+      button.classList.toggle('is-active', wasActive);
+      button.setAttribute('aria-pressed', String(wasActive));
+      const assistive = button.querySelector('.visually-hidden');
+      if (assistive) {
+        assistive.textContent = `${wasActive ? '取消' : '添加'} ${mark.name} 标记：${row.name || row.code}`;
+      }
+      showMessage(`保存标记失败：${err.message || '网络错误'}`, 'error');
+    }
+  }
+
+  function syncOwnedCheckbox(code) {
+    const row = state.rows.find((item) => item.code === code);
+    const checkbox = els.tbody.querySelector(`input[data-owned-code="${code}"]`);
+    if (checkbox) checkbox.checked = Boolean(row?.purchase?.active && ownedEntries(row).length);
+  }
+
   function formatHoldingChange(item) {
     const type = item.changeType || '';
     if (isNum(item.change)) {
@@ -1567,6 +2552,105 @@
     loadStockQuotes(row);
   }
 
+  function noteDialogRow() {
+    return state.rows.find((row) => row.code === els.noteDialog.dataset.code) || null;
+  }
+
+  function updateNoteCount() {
+    els.noteCount.textContent = `${els.noteText.value.length} / 1000`;
+  }
+
+  function showNoteDialog(code) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    els.noteDialog.dataset.code = code;
+    els.noteDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    els.noteDialogMeta.textContent = [row.code, row.type, row.company]
+      .filter(Boolean)
+      .join(' · ');
+    els.noteText.value = typeof row.note === 'string' ? row.note : '';
+    els.noteDelete.hidden = !els.noteText.value;
+    els.noteDelete.disabled = false;
+    els.noteSave.disabled = false;
+    els.noteSave.textContent = '保存备注';
+    els.noteMessage.textContent = '';
+    updateNoteCount();
+    if (!els.noteDialog.open) els.noteDialog.showModal();
+    window.setTimeout(() => {
+      if (!els.noteDialog.open) return;
+      els.noteText.focus();
+      els.noteText.setSelectionRange(els.noteText.value.length, els.noteText.value.length);
+    }, 0);
+  }
+
+  async function saveNote({ remove = false } = {}) {
+    const row = noteDialogRow();
+    if (!row || els.noteSave.disabled) return;
+    const note = remove ? '' : els.noteText.value.trim();
+    els.noteSave.disabled = true;
+    els.noteDelete.disabled = true;
+    const label = els.noteSave.textContent;
+    els.noteSave.textContent = '保存中…';
+    els.noteMessage.textContent = '';
+    try {
+      const response = await fetch(`/api/notes/${encodeURIComponent(row.code)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ note }),
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* ignore */
+      }
+      if (!response.ok) throw new Error(data?.error || `保存备注失败（HTTP ${response.status}）`);
+      row.note = data?.note || null;
+      els.noteDialog.close();
+      renderTable();
+      renderSummary();
+      showMessage(row.note ? '备注已保存。' : '备注已删除。', 'success');
+    } catch (err) {
+      els.noteMessage.textContent = err.message || '保存备注失败，请稍后重试。';
+      els.noteSave.disabled = false;
+      els.noteDelete.disabled = false;
+      els.noteSave.textContent = label;
+    }
+  }
+
+  function showAiDialog(code) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    if (!row?.aiSummary?.text) return;
+    els.aiDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    els.aiDialogMeta.textContent = [
+      row.code,
+      row.type,
+      row.company,
+      row.aiSummary.reportDate
+        ? `报告期 ${row.aiSummary.reportDate}`
+        : 'AI 基金解读',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const themes = Array.isArray(row.relatedThemes) ? row.relatedThemes : [];
+    els.aiDialogThemes.replaceChildren();
+    if (themes.length) {
+      const chips = makeThemeChips(themes, 'ai-theme-chips', { interactive: false });
+      els.aiDialogThemes.replaceChildren(...chips.children);
+      els.aiDialogThemes.hidden = false;
+    } else {
+      els.aiDialogThemes.hidden = true;
+    }
+
+    els.aiDialogBody.replaceChildren(
+      el('p', 'ai-summary-text', row.aiSummary.text),
+    );
+    if (!els.aiDialog.open) els.aiDialog.showModal();
+  }
+
   function showValuationDialog(code) {
     hideTradePreview();
     const row = state.rows.find((item) => item.code === code);
@@ -1691,6 +2775,15 @@
     }
   }
 
+  function showRemoveDialog(code, button) {
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    state.removeTarget = { code, button };
+    els.removeDialogTitle.textContent = `移除 ${row.name || code}？`;
+    els.removeDialogBody.textContent = `确定从自选中移除“${row.name || code}”（${code}）吗？该基金的购买记录、emoji 标记和备注也会一并删除，且不可恢复。`;
+    if (!els.removeDialog.open) els.removeDialog.showModal();
+  }
+
   async function removeCode(code, button) {
     if (button) button.disabled = true;
     try {
@@ -1708,7 +2801,16 @@
       state.rows = state.rows.filter((row) => row.code !== code);
       renderTable();
       renderSummary();
-      showMessage(`已从自选中移除 ${code}。`, 'info');
+      const cleared = data?.cleared || {};
+      const clearedBits = [
+        cleared.purchases ? '购买记录' : '',
+        cleared.marks ? '标记' : '',
+        cleared.note ? '备注' : '',
+      ].filter(Boolean);
+      showMessage(
+        `已从自选中移除 ${code}${clearedBits.length ? `，并清理${clearedBits.join('、')}` : ''}。`,
+        'info',
+      );
     } catch (err) {
       if (button) button.disabled = false;
       showMessage(`移除失败：${err.message || '网络错误'}`, 'error');
@@ -1874,6 +2976,22 @@
     setCategory(button.dataset.category);
   });
 
+  els.markFilters.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-mark]');
+    if (!button || !els.markFilters.contains(button)) return;
+    toggleMarkFilter(button.dataset.mark);
+  });
+
+  els.clearMarkFilter.addEventListener('click', clearMarkFilter);
+
+  els.themeFilterChips.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-theme-name]');
+    if (!button || !els.themeFilterChips.contains(button)) return;
+    toggleThemeFilter(button.dataset.themeName);
+  });
+
+  els.clearThemeFilter.addEventListener('click', clearThemeFilter);
+
   els.filterInput.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && state.filter) {
       event.preventDefault();
@@ -1901,6 +3019,25 @@
   });
 
   els.tbody.addEventListener('click', (event) => {
+    const noteButton = event.target.closest('button[data-note-code]');
+    if (noteButton && els.tbody.contains(noteButton)) {
+      showNoteDialog(noteButton.dataset.noteCode);
+      return;
+    }
+    const themeButton = event.target.closest('button[data-theme-name]');
+    if (themeButton && els.tbody.contains(themeButton)) {
+      toggleThemeFilter(themeButton.dataset.themeName);
+      return;
+    }
+    const markButton = event.target.closest('button[data-mark-code]');
+    if (markButton && els.tbody.contains(markButton)) {
+      toggleFundMark(
+        markButton.dataset.markCode,
+        markButton.dataset.markKey,
+        markButton,
+      );
+      return;
+    }
     const nameButton = event.target.closest('button[data-fund-code]');
     if (nameButton && els.tbody.contains(nameButton)) {
       showGrowthDialog(nameButton.dataset.fundCode);
@@ -1921,9 +3058,25 @@
       showTradeDialog(tradeButton.dataset.tradeCode);
       return;
     }
+    const purchaseButton = event.target.closest('button[data-purchase-code]');
+    if (purchaseButton && els.tbody.contains(purchaseButton)) {
+      openPurchaseDialog(purchaseButton.dataset.purchaseCode);
+      return;
+    }
+    const aiButton = event.target.closest('button[data-ai-code]');
+    if (aiButton && els.tbody.contains(aiButton)) {
+      showAiDialog(aiButton.dataset.aiCode);
+      return;
+    }
     const button = event.target.closest('button[data-remove-code]');
     if (!button || !els.tbody.contains(button)) return;
-    removeCode(button.dataset.removeCode, button);
+    showRemoveDialog(button.dataset.removeCode, button);
+  });
+
+  els.tbody.addEventListener('change', (event) => {
+    const checkbox = event.target.closest('input[data-owned-code]');
+    if (!checkbox || !els.tbody.contains(checkbox)) return;
+    setOwnedActive(checkbox.dataset.ownedCode, checkbox.checked, checkbox);
   });
 
   const tradeButtonAt = (target) => {
@@ -1990,6 +3143,60 @@
   els.growthLoadMore.addEventListener('click', loadMoreGrowth);
 
   els.tradeDialogClose.addEventListener('click', () => els.tradeDialog.close());
+  els.purchaseDialogClose.addEventListener('click', () => els.purchaseDialog.close());
+  els.purchaseCancel.addEventListener('click', () => els.purchaseDialog.close());
+  els.purchaseAddForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    addPurchaseTime();
+  });
+  els.purchaseAt.addEventListener('input', () => {
+    if (els.purchaseFormMessage.textContent) setPurchaseFormMessage('');
+  });
+  els.purchaseList.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-remove-purchase]');
+    if (!button || !els.purchaseList.contains(button)) return;
+    const entry = button.dataset.removePurchase;
+    state.purchaseDialog.entries = state.purchaseDialog.entries.filter((item) => item !== entry);
+    setPurchaseFormMessage('');
+    renderPurchaseDialog();
+    els.purchaseAt.focus();
+  });
+  els.purchaseSave.addEventListener('click', savePurchaseRecords);
+  els.purchaseDialog.addEventListener('close', () => {
+    const dialogState = state.purchaseDialog;
+    if (dialogState.code && !dialogState.saved) syncOwnedCheckbox(dialogState.code);
+    state.purchaseDialog = {
+      code: null,
+      entries: [],
+      stored: false,
+      saving: false,
+      saved: false,
+    };
+  });
+  els.noteDialogClose.addEventListener('click', () => els.noteDialog.close());
+  els.noteCancel.addEventListener('click', () => els.noteDialog.close());
+  els.noteForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    saveNote();
+  });
+  els.noteText.addEventListener('input', () => {
+    updateNoteCount();
+    if (els.noteMessage.textContent) els.noteMessage.textContent = '';
+  });
+  els.noteDelete.addEventListener('click', () => saveNote({ remove: true }));
+  els.removeDialogClose.addEventListener('click', () => els.removeDialog.close());
+  els.removeCancel.addEventListener('click', () => els.removeDialog.close());
+  els.removeConfirm.addEventListener('click', () => {
+    const target = state.removeTarget;
+    if (!target) return;
+    state.removeTarget = null;
+    els.removeDialog.close();
+    removeCode(target.code, target.button);
+  });
+  els.removeDialog.addEventListener('close', () => {
+    state.removeTarget = null;
+  });
+  els.aiDialogClose.addEventListener('click', () => els.aiDialog.close());
   els.holdingsDialogClose.addEventListener('click', () => els.holdingsDialog.close());
   els.holdingsDialog.addEventListener('close', () => {
     stockQuoteSeq += 1;
@@ -2030,6 +3237,10 @@
     for (const dialog of [
       els.growthDialog,
       els.tradeDialog,
+      els.purchaseDialog,
+      els.noteDialog,
+      els.aiDialog,
+      els.removeDialog,
       els.holdingsDialog,
       els.valuationDialog,
     ]) {

@@ -1,5 +1,8 @@
 node_modules/
 data/cache/
 data/watchlist.json
+data/purchases.json
+data/marks.json
+data/notes.json
 *.log
 .DS_Store

@@ -107,6 +107,30 @@ test('getFundPosition 用 POST 表单调用 jjxqy2 并透传业务参数与返�
   assert.equal(form.version, '6.5.5');
 });
 
+test('getFundInterpretation 用 GET 只传 fundCode 调用 AI 基金解读接口', async () => {
+  const data = {
+    data: { fundInterpret: { summary: 'QDII偏股基金，长期持有优质企业。' } },
+    success: true,
+  };
+  const { client, calls } = mockClient(data);
+  const result = await client.getFundInterpretation({ fundCode: '110011' });
+
+  assert.deepEqual(result, data);
+  const { url, init } = calls[0];
+  const parsed = new URL(url);
+  assert.equal(
+    parsed.origin + parsed.pathname,
+    'https://aicdn.tiantianfunds.com/ai-market/cdn/fundInterpretationV2',
+  );
+  assert.equal(init.method, 'GET');
+  assert.equal(init.body, undefined);
+  assert.equal(parsed.searchParams.get('fundCode'), '110011');
+  assert.equal(parsed.searchParams.get('product'), null);
+  assert.equal(parsed.searchParams.get('version'), null);
+  assert.equal(init.headers.Referer, 'https://fund.eastmoney.com/');
+  assert.equal(init.headers.validmark, VALIDMARK);
+});
+
 test('getFundHistory 用 POST 表单调用 fundMNHisNetList 并透传分页参数', async () => {
   const data = { Datas: [{ FSRQ: '2026-12-18', DWJZ: '1.6643', JZZZL: '0.63' }], ErrCode: 0, Success: true };
   const { client, calls } = mockClient(data);

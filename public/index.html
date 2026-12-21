@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="自选基金数据看板：基金代码、名称、新浪估值、日涨幅、近3天/1周/2周/1月及阶段涨幅、资产配置、券种分类、净值日期与特色数据。"
+      content="自选基金数据看板：持有状态与购买记录、基金代码、名称、新浪估值、日涨幅、近3天/1周/2周/1月及阶段涨幅、90日标准差、资产配置与特色数据、券种分类、净值日期与卖出费档位。"
     />
     <title>基金数据看板</title>
     <link
@@ -15,6 +15,7 @@
     />
     <link rel="stylesheet" href="/styles.css" />
     <script src="/ranking.js" defer></script>
+    <script src="/purchase-calc.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -202,6 +203,45 @@
           </p>
         </div>
 
+        <div class="mark-filter-bar">
+          <span class="mark-filter-label" id="markFilterLabel">标记筛选</span>
+          <div
+            class="mark-filters"
+            id="markFilters"
+            role="group"
+            aria-labelledby="markFilterLabel"
+          >
+            <button type="button" class="mark-filter" data-mark="heart" aria-pressed="false">
+              ❤️<span class="mark-filter-count" aria-hidden="true">0</span>
+            </button>
+            <button type="button" class="mark-filter" data-mark="shield" aria-pressed="false">
+              🛡️<span class="mark-filter-count" aria-hidden="true">0</span>
+            </button>
+            <button type="button" class="mark-filter" data-mark="lift" aria-pressed="false">
+              🏋🏿<span class="mark-filter-count" aria-hidden="true">0</span>
+            </button>
+            <button type="button" class="mark-filter" data-mark="money" aria-pressed="false">
+              💸<span class="mark-filter-count" aria-hidden="true">0</span>
+            </button>
+          </div>
+          <button type="button" class="mark-filter-clear" id="clearMarkFilter" hidden>
+            清除标记筛选
+          </button>
+        </div>
+
+        <div class="theme-filter-bar" id="themeFilterBar" hidden>
+          <span class="theme-filter-label" id="themeFilterLabel">主题筛选</span>
+          <div
+            class="theme-filter-chips"
+            id="themeFilterChips"
+            role="group"
+            aria-labelledby="themeFilterLabel"
+          ></div>
+          <button type="button" class="theme-filter-clear" id="clearThemeFilter">
+            清除主题筛选
+          </button>
+        </div>
+
         <div
           class="table-wrapper"
           id="fund-table-region"
@@ -211,11 +251,19 @@
         >
           <table id="fundTable">
             <caption id="fund-table-caption" class="visually-hidden">
-              自选基金：代码、名称、新浪估值、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3 月、近 6 月、近 1
-              年涨幅（各涨幅含当前自选内同分类排名）、资产配置、券种分类、净值日期与特色数据
+              自选基金：持有状态、代码、名称、新浪估值、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3
+              月、近 6 月、近 1 年涨幅（各涨幅含当前自选内同分类排名）、90 日标准差、资产配置与特色数据、
+              券种分类、净值日期、卖出费档位与购买记录；持有基金可记录多笔购买时间
             </caption>
             <thead>
               <tr>
+                <th
+                  scope="col"
+                  class="col-owned"
+                  title="勾选表示当前持有该基金；勾选后可记录多笔购买时间，并按 15:00 确认规则与卖出规则计算赎回费档位"
+                >
+                  持有
+                </th>
                 <th scope="col" class="col-code" aria-sort="none">
                   <button type="button" class="sort-btn" data-sort="code">代码</button>
                 </th>
@@ -312,26 +360,65 @@
                     近1年<span class="visually-hidden">涨幅</span>
                   </button>
                 </th>
-                <th scope="col" class="col-alloc" title="最新报告期股票、债券、现金、其他、基金占净值比">
-                  资产配置
+                <th
+                  scope="col"
+                  class="col-volatility"
+                  aria-sort="none"
+                >
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    data-sort="stdDev90d"
+                    title="最近 90 个交易日日涨跌幅的样本标准差（未年化，%），用于衡量波动；点击排序"
+                  >
+                    90日标准差
+                  </button>
+                </th>
+                <th
+                  scope="col"
+                  class="col-alloc-feature"
+                  title="最新报告期资产配置，以及近 1 年风险指标与榜单标签"
+                >
+                  资产配置 / 特色数据
                 </th>
                 <th
                   scope="col"
                   class="col-bond"
+                  aria-sort="none"
                   title="最新报告期利率债、信用债、可转债、其他债券占净值比；点击单元格查看重仓股票与重仓债券"
                 >
-                  券种分类
+                  <span class="col-bond-label">券种分类</span>
+                  <span class="bond-sort-buttons">
+                    <button
+                      type="button"
+                      class="sort-btn sort-btn-sub"
+                      data-sort="bondInterestRate"
+                      aria-label="按利率债占净值比排序"
+                      title="利率债：按占净值比排序；点击切换降序/升序，空值置底"
+                    ></button>
+                    <button
+                      type="button"
+                      class="sort-btn sort-btn-sub"
+                      data-sort="bondCredit"
+                      aria-label="按信用债占净值比排序"
+                      title="信用债：按占净值比排序；点击切换降序/升序，空值置底"
+                    ></button>
+                  </span>
                 </th>
                 <th scope="col" class="col-navdate">净值日期</th>
                 <th
                   scope="col"
                   class="col-trade"
-                  title="悬停或聚焦查看左侧赎回费预览，点击标签打开完整交易规则"
+                  title="悬停或聚焦查看左侧赎回费预览，点击标签打开完整交易规则；已持有的基金显示当前赎回费档位与降档天数"
                 >
                   卖出费 / 限购
                 </th>
-                <th scope="col" class="col-feature" title="近 1 年风险指标与榜单标签">
-                  特色数据
+                <th
+                  scope="col"
+                  class="col-purchase"
+                  title="逐笔显示购买时间、下一档与免手续费时间；点击该列任意位置打开购买记录弹窗"
+                >
+                  购买记录 / 赎回费
                 </th>
                 <th scope="col" class="col-action">操作</th>
               </tr>
@@ -346,7 +433,7 @@
           <div>
             <h2 id="tradeRulesTitle">交易规则</h2>
             <p class="trade-rules-sub">
-              每行“卖出费 / 限购”上下显示免赎回费天数与限购摘要；鼠标悬停或键盘聚焦可在左侧预览完整赎回费档位，点击标签打开公告与特殊条款。以下是场外开放式基金通用规则，具体以基金合同、招募说明书和销售机构为准。
+              每行“卖出费 / 限购”上下显示免赎回费天数与限购摘要；鼠标悬停或键盘聚焦可在左侧预览完整赎回费档位，点击标签打开公告与特殊条款。勾选“持有”并记录购买时间后，右侧“购买记录 / 赎回费”列会逐笔显示购买时间、当前档位、进入下一档的天数与免手续费天数。以下是场外开放式基金通用规则，具体以基金合同、招募说明书和销售机构为准。
             </p>
           </div>
           <span class="trade-rules-badge">T 日 15:00 截止</span>
@@ -392,16 +479,19 @@
             个交易日累计涨幅，均按日涨跌幅复利计算；货币基金不适用日涨跌幅口径，显示“—”。
           </li>
           <li>
+            <strong>90日标准差</strong>：取最近 90 个交易日的日涨跌幅（%），计算样本标准差（除以 n−1，未年化），数值越大表示波动越大；点击表头可按该值升降序排序。历史不足 90 个交易日或窗口内有日涨跌幅缺失时显示“—”，货币基金不适用日涨跌幅口径也显示“—”。
+          </li>
+          <li>
             <strong>排名</strong>：每个涨幅数值后紧跟“名次/总数”，例如 +0.63% 后紧跟“1/8”表示该基金在当前自选列表的股基分类中排名第 1、股基共 8 只。排名在股基 / 债基 / QDII 各自分类内比较，按涨幅从高到低排序；数值相同并列，后续名次跳号；缺失值不参与比较且不显示名次。该排名随自选基金增删动态重算，不是全市场排名，也不随搜索或分类筛选变化。
           </li>
           <li>
-            <strong>新浪估值</strong>：估值涨跌取自新浪财经基金估值接口的 <code>changePct</code>（百分数，红涨绿跌），下方显示估值时间 <code>time</code>（日期见悬停提示）。没有估值数据的基金显示“暂无估值”。点击估值可打开弹窗查看该基金的新浪估值分时走势图，图片地址为 <code>https://image.sinajs.cn/newchart/v5/fundpre/min_s/{基金代码}.gif</code>，按基金代码替换。
+            <strong>新浪估值</strong>：估值涨跌取自新浪财经基金估值接口的 <code>changePct</code>（百分数，红涨绿跌），下方显示估值时间（日期月-日 + <code>time</code> 的时:分，不显示秒）。没有估值数据的基金显示“暂无估值”。点击估值可打开弹窗查看该基金的新浪估值分时走势图，图片地址为 <code>https://image.sinajs.cn/newchart/v5/fundpre/min_s/{基金代码}.gif</code>，按基金代码替换。
           </li>
           <li>
             <strong>资产配置</strong>为最新报告期股票 / 债券 / 现金 / 其他 / 基金占净值比；<strong
               >券种分类</strong
             >为最新报告期利率债、信用债、可转债及其他债券占净值比（来源
-            <code>fundBondInvestDistri</code>）。
+            <code>fundBondInvestDistri</code>）。表头提供两个仅显示箭头的独立排序按钮，分别按利率债、信用债占比升降序排列，悬停可看具体券种。
           </li>
           <li>
             点击每只基金的<strong>券种分类</strong>可打开持仓弹窗，分别显示
@@ -412,9 +502,18 @@
             <strong>特色数据</strong>包含近 1 年最大回撤、夏普比率、波动率、跟踪误差及榜单标签，来自基金概况接口。
           </li>
           <li>
+            <strong>Emoji 标记</strong>：每只基金可用 ❤️、🛡️、🏋🏿、💸 任意组合标记，保存在本机；表格上方可按一个或多个标记筛选，多个标记之间为“或”关系，并与搜索、分类和排序叠加。
+          </li>
+          <li>
+            <strong>相关主题</strong>：名称下方的主题标签可点击，点击后高亮并筛选具有该主题的基金，再次点击取消；可选多个主题（“或”关系），表格上方会显示当前主题筛选条。AI 秒懂优先取持仓报告摘要，缺失时使用天天基金 AI 基金解读兜底。
+          </li>
+          <li>
             <strong>交易规则</strong>中的卖出赎回费档位、赎回状态、申购状态与单日累计购买上限，取自基金概况接口的
             <code>rateInfo.sh</code>、<code>rateInfo.SHZT</code>、<code>rateInfo.SGZT</code>、<code>rateInfo.MAXSG</code>
             和 <code>riskInfo</code>。列表以“30天免”等字样概括免赎回费的持有期限，悬停或聚焦可在左侧预览各档费率，点击标签查看完整规则；费率与限购会随基金公告、持有期限和销售渠道变化，交易前请以基金合同及销售平台页面为准。
+          </li>
+          <li>
+            <strong>持有与购买记录</strong>：勾选表格最前方的“持有”后记录购买日期与时分秒，可添加多笔；记录保存在本机，不会上传，也不请求上游。15:00 前买入按当日确认，15:00 及以后按次日确认；遇周末顺延，法定节假日未单独处理。持有天数按确认日到今天的自然日差计算，确认当天为第 0 天。每笔份额分别套用卖出规则中的持有期限档位，表格“购买记录 / 赎回费”列逐笔显示购买时间、下一档与免手续费时间，弹窗逐笔显示确认日、当前档位、下一档与免手续费天数。不同费率档位使用不同颜色，绿色为 0%。取消“持有”勾选会清空该基金的全部购买记录，请谨慎操作。
           </li>
           <li>
             数据由看板内置数据源直接取自天天基金公开接口（抓取逻辑迁自 TiantianFundApi）；仅供学习研究，不构成投资建议。基金历史业绩不代表未来表现。
@@ -512,6 +611,183 @@
 
         <p class="growth-dialog-note">
           卖出赎回费按持有期限分档，限购金额通常按单个销售账户单日累计计算。以上数据来自天天基金公开接口，可能滞后于基金最新公告；交易前请以基金合同、招募说明书和销售平台页面为准。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog purchase-dialog"
+      id="purchaseDialog"
+      aria-labelledby="purchaseDialogTitle"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">我的购买记录</p>
+            <h1 id="purchaseDialogTitle">基金名称</h1>
+            <p class="growth-dialog-meta" id="purchaseDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="purchaseDialogClose"
+            aria-label="关闭购买记录"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <div class="purchase-status" id="purchaseStatus" role="status" aria-live="polite"></div>
+
+        <form class="purchase-add-form" id="purchaseAddForm" action="#" method="post">
+          <div class="purchase-time-field">
+            <label for="purchaseAt">购买时间</label>
+            <input
+              type="datetime-local"
+              id="purchaseAt"
+              name="purchaseAt"
+              step="1"
+              required
+              aria-describedby="purchaseTimeHint"
+            >
+            <p class="purchase-time-hint" id="purchaseTimeHint">
+              15:00 前当日确认；15:00 及以后次日确认，遇周末再顺延。
+            </p>
+          </div>
+          <button class="btn purchase-add-btn" type="submit">添加时间</button>
+          <p class="form-message" id="purchaseFormMessage" role="status" aria-live="polite"></p>
+        </form>
+
+        <ul class="purchase-list" id="purchaseList"></ul>
+
+        <div class="purchase-dialog-actions">
+          <button type="button" class="btn purchase-cancel" id="purchaseCancel">取消</button>
+          <button type="button" class="btn btn-primary" id="purchaseSave">保存记录</button>
+        </div>
+
+        <p class="growth-dialog-note">
+          15:00 前买入按当日确认，15:00 及以后按次日确认；遇周末再顺延，法定节假日未单独处理。持有天数按确认日到今天计算，确认当天为第 0 天。赎回费档位来自基金概况的卖出规则，同一基金不同购买时间的份额分别计算。费率颜色越暖表示档位越高，绿色表示免赎回费。以上为近似计算，实际确认日、持有期与费用以基金合同、销售平台页面为准。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog note-dialog"
+      id="noteDialog"
+      aria-labelledby="noteDialogTitle"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">基金备注</p>
+            <h1 id="noteDialogTitle">基金名称</h1>
+            <p class="growth-dialog-meta" id="noteDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="noteDialogClose"
+            aria-label="关闭基金备注"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <form class="note-form" id="noteForm" action="#" method="post">
+          <label for="noteText">备注内容</label>
+          <textarea
+            id="noteText"
+            name="noteText"
+            rows="6"
+            maxlength="1000"
+            placeholder="例如：半导体主题，波动较大，长期观察"
+            aria-describedby="noteCount"
+          ></textarea>
+          <div class="note-meta">
+            <span class="note-count" id="noteCount">0 / 1000</span>
+            <p class="note-message" id="noteMessage" role="status" aria-live="polite"></p>
+          </div>
+          <div class="note-actions">
+            <button type="button" class="btn note-delete" id="noteDelete" hidden>
+              删除备注
+            </button>
+            <button type="button" class="btn note-cancel" id="noteCancel">取消</button>
+            <button type="submit" class="btn btn-primary" id="noteSave">保存备注</button>
+          </div>
+        </form>
+
+        <p class="growth-dialog-note">
+          备注只保存在本机 <code>data/notes.json</code>，不会上传，也不参与基金数据计算。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog remove-dialog"
+      id="removeDialog"
+      aria-labelledby="removeDialogTitle"
+      aria-describedby="removeDialogBody"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">移除基金</p>
+            <h1 id="removeDialogTitle">确认移除基金？</h1>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="removeDialogClose"
+            aria-label="关闭移除确认"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+        <p class="remove-dialog-body" id="removeDialogBody"></p>
+        <div class="remove-dialog-actions">
+          <button type="button" class="btn remove-cancel" id="removeCancel" autofocus>
+            取消
+          </button>
+          <button type="button" class="btn btn-danger" id="removeConfirm">确认移除</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog ai-dialog"
+      id="aiDialog"
+      aria-labelledby="aiDialogTitle"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">AI 秒懂基金</p>
+            <h1 id="aiDialogTitle">基金名称</h1>
+            <p class="growth-dialog-meta" id="aiDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="aiDialogClose"
+            aria-label="关闭 AI 秒懂基金"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <div class="ai-dialog-themes" id="aiDialogThemes" role="list" aria-label="相关主题" hidden></div>
+        <div class="ai-dialog-body" id="aiDialogBody"></div>
+
+        <p class="growth-dialog-note">
+          内容来自基金持仓报告中的 AI 摘要；当持仓接口没有摘要时，使用天天基金 AI 基金解读作为兜底。内容可能滞后于最新持仓，也不构成投资建议；请以基金定期报告和销售平台信息为准。
         </p>
       </div>
     </dialog>

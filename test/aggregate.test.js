@@ -12,11 +12,15 @@ const {
   extractDailyHistory,
   compoundTradingDays,
   compoundSinceDate,
+  dailyReturnStdDev,
   extractAllocation,
   extractBondAllocation,
   extractHoldings,
   extractTradeInfo,
   extractHighlight,
+  extractRelatedThemes,
+  extractAiSummary,
+  extractFundInterpretation,
   buildRow,
 } = require('../lib/aggregate');
 
@@ -151,6 +155,27 @@ test('compoundSinceDate 在日涨跌幅缺失时退回净值比值', () => {
     day('2024-03-29', 1.1, 4.0),
   ];
   assert.ok(Math.abs(compoundSinceDate(rows, Date.UTC(2024, 0, 31)) - 10) < 1e-9);
+});
+
+test('dailyReturnStdDev 计算最近 N 个交易日日涨跌幅的样本标准差', () => {
+  const rows = Array.from({ length: 100 }, (_, i) =>
+    day('2024-01-01', 1, i < 10 ? 99 : i % 2 === 0 ? 1 : -1),
+  );
+  const expected = Math.sqrt(90 / 89);
+  assert.ok(Math.abs(dailyReturnStdDev(rows, 90) - expected) < 1e-12);
+  const constant = Array.from({ length: 90 }, () => day('2024-01-01', 1, 0.5));
+  assert.equal(dailyReturnStdDev(constant, 90), 0);
+});
+
+test('dailyReturnStdDev 在样本不足或窗口内有缺失值时返回 null', () => {
+  const base = Array.from({ length: 90 }, (_, i) => day('2024-01-01', 1, i % 2 === 0 ? 1 : -1));
+  assert.equal(dailyReturnStdDev(base.slice(1), 90), null);
+  const missing = base.map((row, i) => (i === 0 ? { ...row, pct: null } : row));
+  assert.equal(dailyReturnStdDev(missing, 90), null);
+  const invalid = [...base.slice(0, 89), day('2024-01-01', 1, NaN)];
+  assert.equal(dailyReturnStdDev(invalid, 90), null);
+  assert.equal(dailyReturnStdDev(base, 1), null);
+  assert.equal(dailyReturnStdDev(null, 90), null);
 });
 
 test('extractAllocation 选最新且有数据的报告期', () => {
@@ -432,6 +457,84 @@ test('extractHighlight 收集榜单标签、风险指标与排名', () => {
   assert.equal(extractHighlight({}), null);
 });
 
+test('extractRelatedThemes 提取去重后的相关主题名称与代码', () => {
+  const themes = extractRelatedThemes({
+    fundRelateTheme: [
+      { SEC_CODE: 'BK000054', SEC_NAME: '半导体' },
+      { SEC_CODE: 'BK000053', SEC_NAME: '电子' },
+      { SEC_CODE: 'BK000054', SEC_NAME: '半导体' },
+      { SEC_CODE: 'BK000999', SEC_NAME: '--' },
+      { SEC_CODE: '', SEC_NAME: '' },
+    ],
+  });
+  assert.deepEqual(themes, [
+    { code: 'BK000054', name: '半导体' },
+    { code: 'BK000053', name: '电子' },
+  ]);
+  assert.deepEqual(extractRelatedThemes({}), []);
+  assert.deepEqual(extractRelatedThemes(null), []);
+});
+
+test('extractAiSummary 取最新报告期且有正文的 AI 摘要', () => {
+  const summary = extractAiSummary({
+    fundHoldAiReportInfo: {
+      data: [
+        { date: '2026-06-30', text_summary: '旧报告' },
+        { date: '2026-09-30', text_summary: '最新报告' },
+        { date: '2026-12-31', text_summary: '--' },
+      ],
+    },
+  });
+  assert.deepEqual(summary, { reportDate: '2026-09-30', text: '最新报告' });
+  assert.equal(extractAiSummary({ fundHoldAiReportInfo: { data: [] } }), null);
+  assert.equal(extractAiSummary({}), null);
+});
+
+test('extractFundInterpretation 提取 AI 基金解读 summary', () => {
+  assert.deepEqual(
+    extractFundInterpretation({
+      data: { fundInterpret: { summary: 'QDII偏股基金，阶段业绩承压。' } },
+      success: true,
+    }),
+    { reportDate: null, text: 'QDII偏股基金，阶段业绩承压。' },
+  );
+  assert.equal(
+    extractFundInterpretation({ data: { fundInterpret: { summary: '--' } } }),
+    null,
+  );
+  assert.equal(extractFundInterpretation({}), null);
+});
+
+test('buildRow 写入相关主题与 AI 秒懂摘要字段', () => {
+  const row = buildRow('123456', {
+    overview: {
+      data: {
+        baseInfo: [{ SHORTNAME: '主题测试基金', FTYPE: '混合型-偏股', JJGS: '测试基金' }],
+        fundRelateTheme: [
+          { SEC_CODE: 'BK000054', SEC_NAME: '半导体' },
+          { SEC_CODE: 'BK000053', SEC_NAME: '电子' },
+        ],
+      },
+    },
+    position: {
+      data: {
+        fundHoldAiReportInfo: {
+          data: [{ date: '2026-09-30', text_summary: '聚焦半导体产业链。' }],
+        },
+      },
+    },
+  });
+  assert.deepEqual(row.relatedThemes, [
+    { code: 'BK000054', name: '半导体' },
+    { code: 'BK000053', name: '电子' },
+  ]);
+  assert.deepEqual(row.aiSummary, {
+    reportDate: '2026-09-30',
+    text: '聚焦半导体产业链。',
+  });
+  assert.equal(row.available, true);
+});
+
 function sampleOverview() {
   return {
     data: {
@@ -517,6 +620,7 @@ test('buildRow 组装表格一行，映射官方区间并计算近 3 天/1 周/2
     { date: '2024-01-05', pct: -2.02 },
     { date: '2024-01-06', pct: 0.63 },
   ]);
+  assert.equal(row.stdDev90d, null, '只有 5 条净值不足以计算 90 日标准差');
   assert.equal(row.available, true);
   assert.deepEqual(row.warnings, ['示例提示']);
 
@@ -605,7 +709,39 @@ test('buildRow 对货币基金不计算日涨跌幅外的近 3 天/1 周/2 周',
   assert.equal(row.growth.m1, 13.03, '官方区间数据仍保留');
   assert.equal(row.growthSource.m1, 'official', '货币基金无日涨跌幅口径，近 1 月沿用官方值');
   assert.equal(row.growthRank.m1, 123);
+  assert.equal(row.stdDev90d, null, '货币基金不适用日涨跌幅口径，不输出 0 波动');
   assert.equal(row.available, true);
+});
+
+test('buildRow 写入近 90 个交易日标准差及日期窗口，货币基金为空', () => {
+  const datas = Array.from({ length: 90 }, (_, i) => ({
+    FSRQ: new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10),
+    DWJZ: '1.0000',
+    JZZZL: i % 2 === 0 ? '1.00' : '-1.00',
+  })).reverse();
+  const row = buildRow('123456', {
+    overview: sampleOverview(),
+    history: { TotalCount: 90, Datas: datas },
+  });
+  assert.deepEqual(row.stdDev90d, {
+    value: round(Math.sqrt(90 / 89), 4),
+    days: 90,
+    startDate: '2024-01-01',
+    endDate: '2024-03-30',
+  });
+
+  const overview = sampleOverview();
+  overview.data.baseInfo[0] = {
+    ...overview.data.baseInfo[0],
+    FTYPE: '货币型-普通货币',
+    RZDF: '--',
+  };
+  const moneyRow = buildRow('000198', {
+    overview,
+    history: { TotalCount: 90, Datas: datas },
+  });
+  assert.equal(moneyRow.isMoneyFund, true);
+  assert.equal(moneyRow.stdDev90d, null);
 });
 
 test('buildRow 非货币基金近 1 月取最近 20 个交易日复利', () => {
