@@ -124,6 +124,15 @@
             <p class="sub" id="tableSub" role="status" aria-live="polite">正在加载基金数据…</p>
           </div>
           <div class="table-card-tools">
+            <button
+              type="button"
+              class="selection-clear select-all-btn"
+              id="selectAllBtn"
+              aria-controls="fundBody"
+              title="全选当前筛选列表"
+            >
+              全选
+            </button>
             <form
               class="filter-form"
               id="filterForm"
@@ -197,9 +206,18 @@
                 债基<span class="category-count" aria-hidden="true">0</span>
               </button>
             </div>
+            <button
+              type="button"
+              class="category-filter owned-filter"
+              id="ownedFilter"
+              aria-pressed="false"
+              title="只显示已勾选持有并填写购买记录的基金"
+            >
+              只看持有<span class="category-count" id="ownedCount" aria-hidden="true">0</span>
+            </button>
           </div>
           <p class="category-hint" id="categoryHint">
-            QDII 按类型识别；其余股票占比大于 0 为股基，其他为债基。
+            QDII 按类型识别；其余股票占比大于 0 为股基，其他为债基。“只看持有”仅显示已购买基金。
           </p>
         </div>
 
@@ -242,6 +260,12 @@
           </button>
         </div>
 
+        <div class="selection-bar" id="selectionBar" hidden>
+          <span class="selection-summary" id="selectionSummary" role="status" aria-live="polite"></span>
+          <span class="selection-hint">点击行可多选，右键可对比日涨幅/月涨幅</span>
+          <button type="button" class="selection-clear" id="clearSelection">清除选择</button>
+        </div>
+
         <div
           class="table-wrapper"
           id="fund-table-region"
@@ -264,13 +288,13 @@
                 >
                   持有
                 </th>
-                <th scope="col" class="col-code" aria-sort="none">
+                <th scope="col" class="col-code">
                   <button type="button" class="sort-btn" data-sort="code">代码</button>
                 </th>
-                <th scope="col" class="col-name" aria-sort="none">
+                <th scope="col" class="col-name">
                   <button type="button" class="sort-btn" data-sort="name">名称</button>
                 </th>
-                <th scope="col" class="col-valuation" aria-sort="none">
+                <th scope="col" class="col-valuation col-with-stat">
                   <button
                     type="button"
                     class="sort-btn"
@@ -279,8 +303,10 @@
                   >
                     新浪估值
                   </button>
+                  <span class="sort-stat" data-sort-stat="valuationChangePct" aria-hidden="true" hidden></span>
+                  <span class="visually-hidden" data-sort-stat-label="valuationChangePct"></span>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num col-day-growth col-with-stat">
                   <button
                     type="button"
                     class="sort-btn"
@@ -289,8 +315,10 @@
                   >
                     日涨幅
                   </button>
+                  <span class="sort-stat" data-sort-stat="dayGrowth" aria-hidden="true" hidden></span>
+                  <span class="visually-hidden" data-sort-stat-label="dayGrowth"></span>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num">
                   <button
                     type="button"
                     class="sort-btn"
@@ -300,7 +328,7 @@
                     近3天<span class="visually-hidden">涨幅（最近 3 个交易日累计）</span>
                   </button>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num">
                   <button
                     type="button"
                     class="sort-btn"
@@ -310,7 +338,7 @@
                     近1周<span class="visually-hidden">涨幅（最近 5 个交易日累计）</span>
                   </button>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num">
                   <button
                     type="button"
                     class="sort-btn"
@@ -320,7 +348,7 @@
                     近2周<span class="visually-hidden">涨幅（最近 10 个交易日累计）</span>
                   </button>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num">
                   <button
                     type="button"
                     class="sort-btn"
@@ -330,7 +358,7 @@
                     近1月<span class="visually-hidden">涨幅</span>
                   </button>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num">
                   <button
                     type="button"
                     class="sort-btn"
@@ -340,7 +368,7 @@
                     近3月<span class="visually-hidden">涨幅</span>
                   </button>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num">
                   <button
                     type="button"
                     class="sort-btn"
@@ -350,7 +378,7 @@
                     近6月<span class="visually-hidden">涨幅</span>
                   </button>
                 </th>
-                <th scope="col" class="col-num" aria-sort="none">
+                <th scope="col" class="col-num">
                   <button
                     type="button"
                     class="sort-btn"
@@ -363,7 +391,6 @@
                 <th
                   scope="col"
                   class="col-volatility"
-                  aria-sort="none"
                 >
                   <button
                     type="button"
@@ -377,14 +404,13 @@
                 <th
                   scope="col"
                   class="col-alloc-feature"
-                  title="最新报告期资产配置，以及近 1 年风险指标与榜单标签"
+                  title="最新报告期资产配置，以及近 1 年风险指标"
                 >
                   资产配置 / 特色数据
                 </th>
                 <th
                   scope="col"
                   class="col-bond"
-                  aria-sort="none"
                   title="最新报告期利率债、信用债、可转债、其他债券占净值比；点击单元格查看重仓股票与重仓债券"
                 >
                   <span class="col-bond-label">券种分类</span>
@@ -405,7 +431,13 @@
                     ></button>
                   </span>
                 </th>
-                <th scope="col" class="col-navdate">净值日期</th>
+                <th
+                  scope="col"
+                  class="col-navdate"
+                  title="最新净值日期；日期下方为基金类型与基金公司"
+                >
+                  净值日期
+                </th>
                 <th
                   scope="col"
                   class="col-trade"
@@ -491,7 +523,7 @@
             <strong>资产配置</strong>为最新报告期股票 / 债券 / 现金 / 其他 / 基金占净值比；<strong
               >券种分类</strong
             >为最新报告期利率债、信用债、可转债及其他债券占净值比（来源
-            <code>fundBondInvestDistri</code>）。表头提供两个仅显示箭头的独立排序按钮，分别按利率债、信用债占比升降序排列，悬停可看具体券种。
+            <code>fundBondInvestDistri</code>）。资产配置取最新报告期但不显示日期；特色数据不展示“入选”榜单标签，风险指标每行两项。表头提供两个仅显示箭头的独立排序按钮，分别按利率债、信用债占比升降序排列，悬停可看具体券种。
           </li>
           <li>
             点击每只基金的<strong>券种分类</strong>可打开持仓弹窗，分别显示
@@ -499,10 +531,16 @@
             <code>fundInverstPosition.fundboods</code>（重仓债券，沿用上游字段拼写）两个数组，并分别给出列示持仓的合计占净值比；重仓股票会实时请求腾讯行情显示涨跌，债券类型按 <code>BONDTYPE</code> 显示为信用债、利率债、可转债、其他或同业存单。即使券种分类暂无数据也可点击查看。
           </li>
           <li>
-            <strong>特色数据</strong>包含近 1 年最大回撤、夏普比率、波动率、跟踪误差及榜单标签，来自基金概况接口。
+            <strong>特色数据</strong>包含近 1 年最大回撤、夏普比率、波动率、跟踪误差，每行两项，来自基金概况接口。
           </li>
           <li>
-            <strong>Emoji 标记</strong>：每只基金可用 ❤️、🛡️、🏋🏿、💸 任意组合标记，保存在本机；表格上方可按一个或多个标记筛选，多个标记之间为“或”关系，并与搜索、分类和排序叠加。
+            <strong>Emoji 标记与备注</strong>：右键基金行可添加/编辑备注，并切换 ❤️、🛡️、🏋🏿、💸 标记；标记保存在本机，位于名称按钮内部并与名称文字内联，紧挨标题且彼此无空格，备注仍显示在名称下方。表格上方可按一个或多个标记筛选，多个标记之间为“或”关系，并与搜索、分类和排序叠加。
+          </li>
+          <li>
+            <strong>当日净值火苗</strong>：本地时间 15:00 及以后，如果基金净值日期已经更新为当天，名称后会内联显示 🔥。
+          </li>
+          <li>
+            <strong>基金对比</strong>：点击基金行的非按钮区域可多选，也可用列表右上角“全选”选中当前筛选结果；右键菜单可打开日涨幅对比或月涨幅对比；对比表左侧为日期/月份、上方为基金，基金名可换行，红涨绿跌；点击左侧日期/月份可按该列涨幅排列基金。
           </li>
           <li>
             <strong>相关主题</strong>：名称下方的主题标签可点击，点击后高亮并筛选具有该主题的基金，再次点击取消；可选多个主题（“或”关系），表格上方会显示当前主题筛选条。AI 秒懂优先取持仓报告摘要，缺失时使用天天基金 AI 基金解读兜底。
@@ -527,6 +565,7 @@
     </main>
 
     <div class="trade-preview" id="tradePreview" role="tooltip" hidden></div>
+    <div class="row-menu" id="rowMenu" role="menu" aria-label="基金操作" hidden></div>
 
     <dialog
       class="growth-dialog"
@@ -789,6 +828,43 @@
         <p class="growth-dialog-note">
           内容来自基金持仓报告中的 AI 摘要；当持仓接口没有摘要时，使用天天基金 AI 基金解读作为兜底。内容可能滞后于最新持仓，也不构成投资建议；请以基金定期报告和销售平台信息为准。
         </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog compare-dialog"
+      id="compareDialog"
+      aria-labelledby="compareDialogTitle"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">基金对比</p>
+            <h1 id="compareDialogTitle">日涨幅对比</h1>
+            <p class="growth-dialog-meta" id="compareDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="compareDialogClose"
+            aria-label="关闭基金对比"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <div class="compare-table-wrap" id="compareTableWrap">
+          <table class="compare-table">
+            <caption id="compareCaption" class="visually-hidden">基金涨跌幅对比</caption>
+            <thead id="compareHead"></thead>
+            <tbody id="compareBody"></tbody>
+          </table>
+        </div>
+        <p class="compare-empty" id="compareEmpty" hidden></p>
+
+        <p class="growth-dialog-note" id="compareNote"></p>
       </div>
     </dialog>
 

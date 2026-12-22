@@ -734,6 +734,10 @@ dd {
   gap: 6px;
 }
 
+.owned-filter {
+  margin-inline-start: 4px;
+}
+
 .category-filter {
   display: inline-flex;
   align-items: center;
@@ -918,6 +922,52 @@ dd {
 .theme-filter-clear:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 0 clamp(14px, 1.6vw, 22px) 12px;
+}
+
+.selection-summary {
+  color: var(--accent-strong);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.selection-hint {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.selection-clear {
+  min-block-size: 30px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.selection-clear:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.selection-clear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.select-all-btn:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .filter-form {
@@ -1109,6 +1159,30 @@ thead th.col-action {
   opacity: 1;
 }
 
+th.col-with-stat {
+  white-space: nowrap;
+}
+
+.sort-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  margin-inline-start: 4px;
+  font-size: 0.6rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
+.sort-stat-up {
+  color: var(--up);
+}
+
+.sort-stat-down {
+  color: var(--down);
+}
+
 th.col-owned {
   inline-size: 64px;
   min-inline-size: 64px;
@@ -1136,28 +1210,30 @@ th.col-volatility {
 }
 
 th.col-name {
-  min-inline-size: 180px;
+  min-inline-size: 147px;
 }
 
 th.col-alloc-feature {
-  min-inline-size: 190px;
+  min-inline-size: 188px;
 }
 
 th.col-bond {
-  min-inline-size: 118px;
+  min-inline-size: 104px;
+  padding-inline: 4px;
   white-space: nowrap;
   vertical-align: middle;
 }
 
 .col-bond-label {
   display: inline;
-  margin-inline-end: 4px;
+  margin-inline-end: 2px;
+  font-size: 0.68rem;
 }
 
 .bond-sort-buttons {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 0;
   vertical-align: middle;
 }
 
@@ -1165,7 +1241,7 @@ th.col-bond {
   gap: 2px;
   min-block-size: 24px;
   min-inline-size: 24px;
-  padding: 2px 3px;
+  padding: 2px 1px;
   margin-inline-start: 0;
   font-size: 0.72rem;
   font-weight: 500;
@@ -1173,7 +1249,7 @@ th.col-bond {
 }
 
 th.col-navdate {
-  inline-size: 88px;
+  inline-size: 74px;
 }
 
 th.col-trade {
@@ -1182,8 +1258,8 @@ th.col-trade {
 }
 
 th.col-purchase {
-  inline-size: 136px;
-  min-inline-size: 136px;
+  inline-size: 124px;
+  min-inline-size: 124px;
 }
 
 th.col-action {
@@ -1197,6 +1273,12 @@ tbody tr {
 
 tbody tr:hover {
   background: var(--surface-hover);
+}
+
+tbody tr.is-row-selected,
+tbody tr.is-row-selected:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 tbody th,
@@ -1308,6 +1390,17 @@ td.col-valuation {
 .fund-name-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.fund-mark-inline {
+  margin-inline-start: 0;
+  letter-spacing: 0;
+}
+
+.nav-fire {
+  margin-inline-start: 0;
+  font-size: 0.92em;
+  line-height: 1;
 }
 
 .fund-sub {
@@ -1430,22 +1523,22 @@ td.col-valuation {
 .ai-theme-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
+  gap: 2px;
 }
 
 .fund-theme {
   display: inline-flex;
   align-items: center;
   min-block-size: 24px;
-  padding: 2px 7px;
+  padding: 1px 5px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text-2);
   font: inherit;
-  font-size: 0.67rem;
+  font-size: 0.62rem;
   font-weight: 600;
-  line-height: 1.6;
+  line-height: 1.35;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1596,7 +1689,7 @@ td.col-valuation {
 
 .alloc-bar {
   display: flex;
-  gap: 2px;
+  gap: 0;
   block-size: 8px;
   overflow: hidden;
   border-radius: 999px;
@@ -1608,7 +1701,7 @@ td.col-valuation {
   flex: none;
   block-size: 100%;
   min-inline-size: 2px;
-  border-radius: 999px;
+  border-radius: 1px;
 }
 
 .alloc-legend {
@@ -1733,10 +1826,10 @@ td.col-valuation {
 
 .feature-metrics {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 8px;
   margin: 0;
-  font-size: 0.72rem;
+  font-size: 0.62rem;
   line-height: 1.5;
 }
 
@@ -1763,7 +1856,32 @@ td.col-valuation {
   color: var(--text-2);
   font-size: 0.82rem;
   font-variant-numeric: tabular-nums;
+}
+
+.nav-date-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.nav-date-value {
+  display: block;
   white-space: nowrap;
+}
+
+.nav-date-value.na {
+  color: var(--muted);
+}
+
+.nav-meta {
+  display: block;
+  color: var(--muted);
+  font-size: 0.6rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* 持有 / 购买记录 */
@@ -2082,6 +2200,83 @@ tbody td.col-owned {
   pointer-events: auto;
 }
 
+.row-menu {
+  position: fixed;
+  z-index: 130;
+  min-inline-size: 188px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.22);
+}
+
+.row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.row-menu-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.row-menu-item:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.row-menu-item:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.row-menu-item:disabled:hover {
+  background: transparent;
+  color: var(--muted);
+}
+
+.row-menu-emoji {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.4em;
+  flex: none;
+  font-size: 1rem;
+}
+
+.row-menu-label {
+  flex: 1 1 auto;
+}
+
+.row-menu-check {
+  margin-inline-start: auto;
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.row-menu-sep {
+  block-size: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
 .trade-preview-head {
   display: flex;
   align-items: center;
@@ -2386,6 +2581,130 @@ tbody td.col-owned {
 
 .remove-dialog {
   inline-size: min(480px, calc(100vw - 28px));
+}
+
+.compare-dialog {
+  inline-size: min(1180px, calc(100vw - 28px));
+}
+
+.compare-table-wrap {
+  max-block-size: min(62vh, 640px);
+  margin-block-start: 16px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overscroll-behavior: contain;
+}
+
+.compare-table {
+  inline-size: 100%;
+  min-inline-size: 0;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.78rem;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 6px 8px;
+  border-block-end: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.compare-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-weight: 650;
+}
+
+.compare-table tbody tr:last-child th,
+.compare-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.compare-date-head {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  inline-size: 78px;
+  min-inline-size: 78px;
+  max-inline-size: 78px;
+  background: var(--surface);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.compare-table thead .compare-date-head {
+  z-index: 3;
+  background: var(--surface-2);
+}
+
+.compare-table th.compare-fund-head {
+  inline-size: auto;
+  min-inline-size: 0;
+  max-inline-size: none;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  vertical-align: bottom;
+}
+
+.compare-fund-head strong {
+  display: block;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.compare-fund-code {
+  display: block;
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-sort-btn {
+  gap: 2px;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  padding: 2px 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.compare-value {
+  min-inline-size: 64px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.compare-value.up {
+  color: var(--up);
+}
+
+.compare-value.down {
+  color: var(--down);
+}
+
+.compare-empty {
+  margin-block-start: 18px;
+  padding: 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.compare-dialog .growth-dialog-note {
+  margin-block-start: 12px;
 }
 
 .remove-dialog-body {
@@ -3632,7 +3951,8 @@ tbody td.col-owned {
 
   /* 复杂单元格：左侧标签，右侧内容不铺满整行 */
   tbody td.col-alloc-feature > .alloc-feature-combined,
-  tbody td.col-bond > .bond-summary {
+  tbody td.col-bond > .bond-summary,
+  tbody td.col-navdate > .nav-date-stack {
     flex: 0 1 auto;
     min-inline-size: 0;
     max-inline-size: 68%;

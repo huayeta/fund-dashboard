@@ -13,6 +13,7 @@ const {
   compoundTradingDays,
   compoundSinceDate,
   dailyReturnStdDev,
+  monthlyReturnSeries,
   extractAllocation,
   extractBondAllocation,
   extractHoldings,
@@ -176,6 +177,28 @@ test('dailyReturnStdDev 在样本不足或窗口内有缺失值时返回 null', 
   assert.equal(dailyReturnStdDev(invalid, 90), null);
   assert.equal(dailyReturnStdDev(base, 1), null);
   assert.equal(dailyReturnStdDev(null, 90), null);
+});
+
+test('monthlyReturnSeries 按自然月复利并跳过缺失日涨跌幅', () => {
+  const monthly = monthlyReturnSeries(
+    [
+      { date: '2026-10-31', pct: 1 },
+      { date: '2026-11-01', pct: 1 },
+      { date: '2026-11-02', pct: -0.5 },
+      { date: '2026-11-03', pct: null },
+      { date: '2026-12-01', pct: 2 },
+    ],
+    12,
+  );
+  assert.deepEqual(monthly, [
+    { month: '2026-10', pct: 1, days: 1 },
+    { month: '2026-11', pct: 0.5, days: 2 },
+    { month: '2026-12', pct: 2, days: 1 },
+  ]);
+  assert.deepEqual(monthlyReturnSeries([{ date: '2026-11-01', pct: 1 }], 0), [
+    { month: '2026-11', pct: 1, days: 1 },
+  ]);
+  assert.deepEqual(monthlyReturnSeries(null), []);
 });
 
 test('extractAllocation 选最新且有数据的报告期', () => {

@@ -6,8 +6,11 @@
     sort: { key: null, direction: 1 },
     filter: '',
     category: 'all',
+    ownedOnly: false,
     markFilter: new Set(),
     themeFilter: new Set(),
+    selectedCodes: new Set(),
+    compare: { mode: null, columns: [], fundOrder: [], sortKey: null, direction: -1 },
     removeTarget: null,
     suggestions: [],
     activeSuggestion: -1,
@@ -49,11 +52,17 @@
     filterInput: document.getElementById('fundFilter'),
     clearFilter: document.getElementById('clearFilter'),
     categoryFilters: document.getElementById('categoryFilters'),
+    ownedFilter: document.getElementById('ownedFilter'),
+    ownedCount: document.getElementById('ownedCount'),
     markFilters: document.getElementById('markFilters'),
     clearMarkFilter: document.getElementById('clearMarkFilter'),
     themeFilterBar: document.getElementById('themeFilterBar'),
     themeFilterChips: document.getElementById('themeFilterChips'),
     clearThemeFilter: document.getElementById('clearThemeFilter'),
+    selectionBar: document.getElementById('selectionBar'),
+    selectionSummary: document.getElementById('selectionSummary'),
+    clearSelection: document.getElementById('clearSelection'),
+    selectAllBtn: document.getElementById('selectAllBtn'),
     growthDialog: document.getElementById('growthDialog'),
     growthDialogTitle: document.getElementById('growthDialogTitle'),
     growthDialogMeta: document.getElementById('growthDialogMeta'),
@@ -67,6 +76,7 @@
     growthLoadMessage: document.getElementById('growthLoadMessage'),
     growthDialogNote: document.getElementById('growthDialogNote'),
     tradePreview: document.getElementById('tradePreview'),
+    rowMenu: document.getElementById('rowMenu'),
     tradeDialog: document.getElementById('tradeDialog'),
     tradeDialogTitle: document.getElementById('tradeDialogTitle'),
     tradeDialogMeta: document.getElementById('tradeDialogMeta'),
@@ -94,6 +104,16 @@
     noteDelete: document.getElementById('noteDelete'),
     noteCancel: document.getElementById('noteCancel'),
     noteSave: document.getElementById('noteSave'),
+    compareDialog: document.getElementById('compareDialog'),
+    compareDialogTitle: document.getElementById('compareDialogTitle'),
+    compareDialogMeta: document.getElementById('compareDialogMeta'),
+    compareDialogClose: document.getElementById('compareDialogClose'),
+    compareTableWrap: document.getElementById('compareTableWrap'),
+    compareCaption: document.getElementById('compareCaption'),
+    compareHead: document.getElementById('compareHead'),
+    compareBody: document.getElementById('compareBody'),
+    compareEmpty: document.getElementById('compareEmpty'),
+    compareNote: document.getElementById('compareNote'),
     removeDialog: document.getElementById('removeDialog'),
     removeDialogTitle: document.getElementById('removeDialogTitle'),
     removeDialogBody: document.getElementById('removeDialogBody'),
@@ -253,6 +273,10 @@
         ? row.purchase.dates
         : [];
     return entries.filter((entry) => typeof entry === 'string' && entry);
+  }
+
+  function isOwnedRow(row) {
+    return Boolean(row.purchase?.active && ownedEntries(row).length);
   }
 
   function computePurchaseView(row, entries = ownedEntries(row)) {
@@ -426,6 +450,9 @@
   function getFilteredRows() {
     const rows = getCategoryFilteredRows();
     let filtered = rows;
+    if (state.ownedOnly) {
+      filtered = filtered.filter(isOwnedRow);
+    }
     if (state.markFilter.size) {
       filtered = filtered.filter((row) =>
         (Array.isArray(row.marks) ? row.marks : []).some((key) =>
@@ -447,9 +474,51 @@
     return (
       Boolean(filterTokens().length) ||
       state.category !== 'all' ||
+      state.ownedOnly ||
       state.markFilter.size > 0 ||
       state.themeFilter.size > 0
     );
+  }
+
+  function selectedRows() {
+    return state.rows.filter((row) => state.selectedCodes.has(row.code));
+  }
+
+  function updateSelectionUi() {
+    const count = state.selectedCodes.size;
+    els.selectionBar.hidden = count === 0;
+    els.selectionSummary.textContent = count ? `已选 ${count} 只基金` : '';
+    const visibleRows = getFilteredRows();
+    const allVisibleSelected =
+      visibleRows.length > 0 &&
+      visibleRows.every((row) => state.selectedCodes.has(row.code));
+    els.selectAllBtn.textContent = allVisibleSelected ? '取消全选' : '全选';
+    els.selectAllBtn.disabled = visibleRows.length === 0;
+    const selectAllLabel = allVisibleSelected
+      ? '取消全选当前筛选列表'
+      : '全选当前筛选列表';
+    els.selectAllBtn.title = selectAllLabel;
+    els.selectAllBtn.setAttribute('aria-label', selectAllLabel);
+    for (const tr of els.tbody.querySelectorAll('tr[data-fund-code]')) {
+      tr.classList.toggle(
+        'is-row-selected',
+        state.selectedCodes.has(tr.dataset.fundCode),
+      );
+    }
+  }
+
+  function toggleRowSelection(code, force) {
+    if (!state.rows.some((row) => row.code === code)) return;
+    const selected =
+      force === undefined ? !state.selectedCodes.has(code) : Boolean(force);
+    if (selected) state.selectedCodes.add(code);
+    else state.selectedCodes.delete(code);
+    updateSelectionUi();
+  }
+
+  function clearSelection() {
+    state.selectedCodes.clear();
+    updateSelectionUi();
   }
 
   function sortValue(row, key) {
@@ -497,7 +566,7 @@
   }
 
   function updateSortIndicators() {
-    for (const th of els.table.querySelectorAll('thead th[aria-sort]')) {
+    for (const th of els.table.querySelectorAll('thead th')) {
       const buttons = [...th.querySelectorAll('button[data-sort]')];
       if (!buttons.length) continue;
       const activeButton = buttons.find(
@@ -513,14 +582,60 @@
           delete button.dataset.direction;
         }
       }
-      th.setAttribute(
-        'aria-sort',
-        activeButton
-          ? state.sort.direction === 1
-            ? 'ascending'
-            : 'descending'
-          : 'none',
+      if (activeButton) {
+        th.setAttribute(
+          'aria-sort',
+          state.sort.direction === 1 ? 'ascending' : 'descending',
+        );
+      } else {
+        th.removeAttribute('aria-sort');
+      }
+    }
+  }
+
+  function renderSortStats() {
+    const rows = getFilteredRows();
+    const stats = [
+      {
+        key: 'valuationChangePct',
+        value: (row) =>
+          isNum(row.sinaValuation?.changePct) ? row.sinaValuation.changePct : null,
+      },
+      {
+        key: 'dayGrowth',
+        value: (row) => (isNum(row.dayGrowth) ? row.dayGrowth : null),
+      },
+    ];
+    for (const { key, value } of stats) {
+      const chip = els.table.querySelector(`[data-sort-stat="${key}"]`);
+      const label = els.table.querySelector(`[data-sort-stat-label="${key}"]`);
+      if (!chip || !label) continue;
+      let up = 0;
+      let down = 0;
+      let flat = 0;
+      let missing = 0;
+      for (const row of rows) {
+        const current = value(row);
+        if (current === null) missing += 1;
+        else if (current > 0) up += 1;
+        else if (current < 0) down += 1;
+        else flat += 1;
+      }
+      if (!rows.length) {
+        chip.hidden = true;
+        label.textContent = '';
+        continue;
+      }
+      chip.hidden = false;
+      chip.replaceChildren(
+        el('span', 'sort-stat-up', `${up} ↑`),
+        el('span', 'sort-stat-down', `${down} ↓`),
       );
+      const detail = `上涨 ${up} 只，下跌 ${down} 只${
+        flat ? `，持平 ${flat} 只` : ''
+      }${missing ? `，无数据 ${missing} 只` : ''}`;
+      chip.title = detail;
+      label.textContent = detail;
     }
   }
 
@@ -536,6 +651,7 @@
     if (!rows.length) {
       const conditions = [
         categoryLabel ? `${categoryLabel}分类` : '',
+        state.ownedOnly ? '只看持有' : '',
         query ? `搜索“${query}”` : '',
       ].filter(Boolean);
       els.tableSub.textContent = conditions.length
@@ -543,7 +659,13 @@
         : '暂无自选基金';
       return;
     }
-    const scope = [categoryLabel, query ? `搜索“${query}”` : ''].filter(Boolean).join(' · ');
+    const scope = [
+      categoryLabel,
+      state.ownedOnly ? '只看持有' : '',
+      query ? `搜索“${query}”` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     const parts = [
       activeFilters
         ? `${scope ? `${scope} · ` : ''}匹配 ${rows.length} / ${total} 只基金`
@@ -553,8 +675,10 @@
     if (unavailable) parts.push(`${unavailable} 只数据异常`);
     if (state.lastUpdated) parts.push(`数据时间 ${formatShortStamp(state.lastUpdated)}`);
     parts.push('点击带箭头的表头可排序');
+    parts.push('右键基金行可添加备注或标记');
+    parts.push('点击基金行可多选，右键对比日/月涨幅');
     if (els.wrapper.scrollWidth > els.wrapper.clientWidth + 1) {
-      parts.push('可左右滑动查看全部列');
+      parts.push('Shift+滚轮或拖动底部滚动条可左右查看全部列');
     }
     els.tableSub.textContent = parts.join(' · ');
   }
@@ -654,7 +778,6 @@
     }
     wrap.append(legend);
 
-    wrap.append(el('span', 'alloc-date', `报告期 ${allocation.date}`));
     td.append(wrap);
     return td;
   }
@@ -758,12 +881,6 @@
     }
 
     const wrap = el('div', 'feature');
-    if (Array.isArray(highlight.labels) && highlight.labels.length) {
-      const labels = el('div', 'feature-labels');
-      for (const label of highlight.labels) labels.append(el('span', 'feature-label', label));
-      wrap.append(labels);
-    }
-
     const metrics = [
       {
         label: '最大回撤',
@@ -1021,69 +1138,70 @@
     return wrap;
   }
 
-  function makeMarkButtons(row) {
+  function makeMarkBadges(row) {
     const marks = Array.isArray(row.marks) ? row.marks : [];
-    const wrap = el('div', 'fund-marks');
-    wrap.setAttribute('role', 'group');
-    wrap.setAttribute('aria-label', '基金标记');
-    for (const mark of MARK_DEFS) {
-      const active = marks.includes(mark.key);
-      const button = el('button', 'mark-toggle');
-      button.type = 'button';
-      button.dataset.markCode = row.code;
-      button.dataset.markKey = mark.key;
-      button.setAttribute('aria-pressed', String(active));
-      const emoji = el('span', 'mark-emoji', mark.emoji);
-      emoji.setAttribute('aria-hidden', 'true');
-      button.append(
-        emoji,
-        el(
-          'span',
-          'visually-hidden',
-          `${active ? '取消' : '添加'} ${mark.name} 标记：${row.name || row.code}`,
-        ),
-      );
-      button.title = active
-        ? `取消 ${mark.emoji} 标记`
-        : `添加 ${mark.emoji} 标记`;
-      if (active) button.classList.add('is-active');
-      wrap.append(button);
-    }
-    return wrap;
+    const active = MARK_DEFS.filter((mark) => marks.includes(mark.key));
+    if (!active.length) return null;
+    const text = el(
+      'span',
+      'fund-mark-inline',
+      active.map((mark) => mark.emoji).join(''),
+    );
+    text.title = active.map((mark) => `${mark.emoji} ${mark.name}标记`).join('、');
+    return text;
+  }
+
+  function localDateKey(date = new Date()) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function navUpdatedToday(row, now = new Date()) {
+    if (!row.navDate) return false;
+    if (now.getHours() * 60 + now.getMinutes() < 15 * 60) return false;
+    return row.navDate === localDateKey(now);
+  }
+
+  function makeNavFireBadge(row) {
+    if (!navUpdatedToday(row)) return null;
+    const fire = el('span', 'nav-fire', '🔥');
+    fire.setAttribute('role', 'img');
+    fire.setAttribute('aria-label', '净值日期已更新至今天');
+    fire.title = `净值日期已更新至今天（${row.navDate}）`;
+    return fire;
   }
 
   function makeNoteButton(row) {
     const note = typeof row.note === 'string' ? row.note.trim() : '';
+    if (!note) return null;
     const button = el('button', `note-chip${note ? ' has-note' : ''}`);
     button.type = 'button';
     button.dataset.noteCode = row.code;
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-controls', 'noteDialog');
-    if (note) {
-      const preview = note.replace(/\s+/g, ' ');
-      button.append(
-        el('span', 'note-chip-label', '备注'),
-        el(
-          'span',
-          'note-preview',
-          preview.length > 60 ? `${preview.slice(0, 60)}…` : preview,
-        ),
-      );
-      button.title = note;
-      button.setAttribute(
-        'aria-label',
-        `编辑 ${row.name || row.code} 的备注：${preview}`,
-      );
-    } else {
-      button.append(el('span', 'note-chip-label', '＋ 备注'));
-      button.title = '添加备注';
-      button.setAttribute('aria-label', `为 ${row.name || row.code} 添加备注`);
-    }
+    const preview = note.replace(/\s+/g, ' ');
+    button.append(
+      el('span', 'note-chip-label', '备注'),
+      el(
+        'span',
+        'note-preview',
+        preview.length > 60 ? `${preview.slice(0, 60)}…` : preview,
+      ),
+    );
+    button.title = note;
+    button.setAttribute(
+      'aria-label',
+      `编辑 ${row.name || row.code} 的备注：${preview}`,
+    );
     return button;
   }
 
   function buildRowElement(row, ranking) {
     const tr = el('tr');
+    tr.dataset.fundCode = row.code;
+    if (state.selectedCodes.has(row.code)) tr.classList.add('is-row-selected');
     if (!row.available) tr.classList.add('is-unavailable');
     const purchaseView = computePurchaseView(row);
 
@@ -1108,21 +1226,23 @@
     nameMain.dataset.fundCode = row.code;
     nameMain.setAttribute('aria-haspopup', 'dialog');
     nameMain.title = '查看日涨幅';
+    const markBadges = makeMarkBadges(row);
+    const navFire = makeNavFireBadge(row);
+    if (navFire) nameMain.append(navFire);
+    if (markBadges) nameMain.append(markBadges);
     nameTd.append(nameMain);
 
-    const subBits = [row.type, row.company].filter(Boolean);
     const warnings = Array.isArray(row.warnings) ? row.warnings : [];
-    if (subBits.length || warnings.length) {
+    if (warnings.length) {
       const sub = el('span', 'fund-sub');
-      if (subBits.length) sub.append(document.createTextNode(subBits.join(' · ')));
-      if (warnings.length) {
-        const warn = el('span', 'warn-chip', '部分数据缺失');
-        warn.title = warnings.join('\n');
-        const assistive = el('span', 'visually-hidden', `（数据提示：${warnings.join('；')}）`);
-        sub.append(warn, assistive);
-      }
+      const warn = el('span', 'warn-chip', '部分数据缺失');
+      warn.title = warnings.join('\n');
+      const assistive = el('span', 'visually-hidden', `（数据提示：${warnings.join('；')}）`);
+      sub.append(warn, assistive);
       nameTd.append(sub);
     }
+    const noteButton = makeNoteButton(row);
+    if (noteButton) nameTd.append(noteButton);
     const themes = Array.isArray(row.relatedThemes) ? row.relatedThemes : [];
     if (themes.length || row.aiSummary?.text) {
       const extras = el('div', 'fund-extras');
@@ -1144,8 +1264,6 @@
       }
       nameTd.append(extras);
     }
-    nameTd.append(makeMarkButtons(row));
-    nameTd.append(makeNoteButton(row));
     tr.append(nameTd);
     tr.append(makeValuationCell(row));
 
@@ -1207,9 +1325,15 @@
     tr.append(makeAllocationFeatureCell(row));
     tr.append(makeBondAllocationCell(row.bondAllocation, row));
 
-    const navTd = el('td', 'col-navdate', row.navDate || '—');
+    const navTd = el('td', 'col-navdate');
     navTd.dataset.label = '净值日期';
-    if (!row.navDate) navTd.classList.add('na');
+    const navStack = el('div', 'nav-date-stack');
+    navStack.append(
+      el('span', `nav-date-value${row.navDate ? '' : ' na'}`, row.navDate || '—'),
+    );
+    const navMeta = [row.type, row.company].filter(Boolean);
+    if (navMeta.length) navStack.append(el('span', 'nav-meta', navMeta.join(' · ')));
+    navTd.append(navStack);
     tr.append(navTd);
 
     tr.append(makeTradeCell(row, purchaseView));
@@ -1276,10 +1400,17 @@
       const label = CATEGORY_LABELS[category];
       const count = counts[category] || 0;
       button.setAttribute('aria-pressed', String(state.category === category));
-      button.setAttribute('aria-label', `${label}，${count} 只基金`);
+      button.setAttribute('aria-label', `${label}${count}只基金`);
       const countEl = button.querySelector('.category-count');
       if (countEl) countEl.textContent = String(count);
     }
+    const ownedCount = getKeywordFilteredRows().filter(isOwnedRow).length;
+    els.ownedFilter.setAttribute('aria-pressed', String(state.ownedOnly));
+    els.ownedFilter.setAttribute(
+      'aria-label',
+      `只看持有${ownedCount}只基金${state.ownedOnly ? '，已选中' : ''}`,
+    );
+    els.ownedCount.textContent = String(ownedCount);
   }
 
   function renderMarkFilters() {
@@ -1403,9 +1534,11 @@
 
   function renderTable() {
     hideTradePreview();
+    closeRowMenu();
     renderCategoryFilters();
     renderMarkFilters();
     renderThemeFilterBar();
+    renderSortStats();
     const rows = getSortedRows();
     els.tbody.replaceChildren();
     updateSortIndicators();
@@ -1488,6 +1621,7 @@
       for (const row of rows) frag.append(buildRowElement(row, rankings.get(row.code)));
       els.tbody.append(frag);
     }
+    updateSelectionUi();
     updateTableSub(rows);
   }
 
@@ -2263,7 +2397,103 @@
     }
   }
 
-  async function toggleFundMark(code, key, button) {
+  function closeRowMenu({ restoreFocus = false } = {}) {
+    const code = els.rowMenu.dataset.code;
+    if (els.rowMenu.hidden) return;
+    els.rowMenu.hidden = true;
+    els.rowMenu.replaceChildren();
+    delete els.rowMenu.dataset.code;
+    if (restoreFocus && code) {
+      const nameButton = els.tbody.querySelector(`button[data-fund-code="${code}"]`);
+      if (nameButton) nameButton.focus();
+    }
+  }
+
+  function openRowMenu(code, x, y, anchor) {
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    closeRowMenu();
+    els.rowMenu.dataset.code = code;
+
+    const selected = state.selectedCodes.has(code);
+    const selectItem = el(
+      'button',
+      'row-menu-item',
+      selected ? '取消选中此基金' : '选中此基金',
+    );
+    selectItem.type = 'button';
+    selectItem.setAttribute('role', 'menuitem');
+    selectItem.dataset.rowAction = 'select';
+    els.rowMenu.append(selectItem, el('div', 'row-menu-sep'));
+
+    const noteItem = el(
+      'button',
+      'row-menu-item',
+      row.note ? '编辑备注' : '添加备注',
+    );
+    noteItem.type = 'button';
+    noteItem.setAttribute('role', 'menuitem');
+    noteItem.dataset.rowAction = 'note';
+    els.rowMenu.append(noteItem, el('div', 'row-menu-sep'));
+
+    for (const mark of MARK_DEFS) {
+      const active = Array.isArray(row.marks) && row.marks.includes(mark.key);
+      const item = el('button', 'row-menu-item');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitemcheckbox');
+      item.setAttribute('aria-checked', String(active));
+      item.dataset.rowMark = mark.key;
+      item.append(
+        el('span', 'row-menu-emoji', mark.emoji),
+        el('span', 'row-menu-label', `${mark.name}标记`),
+      );
+      if (active) item.append(el('span', 'row-menu-check', '✓'));
+      els.rowMenu.append(item);
+    }
+
+    els.rowMenu.append(el('div', 'row-menu-sep'));
+    const count = selectedRows().length;
+    const compareItems = [
+      ['compare-daily', '对比日涨幅'],
+      ['compare-monthly', '对比月涨幅'],
+    ];
+    for (const [action, label] of compareItems) {
+      const item = el(
+        'button',
+        'row-menu-item',
+        count >= 2 ? `${label}（${count}只）` : `${label}（至少选 2 只）`,
+      );
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.dataset.rowAction = action;
+      item.disabled = count < 2;
+      if (count < 2) item.title = '请先点击基金行选择至少 2 只基金';
+      els.rowMenu.append(item);
+    }
+
+    els.rowMenu.hidden = false;
+    els.rowMenu.style.left = '0px';
+    els.rowMenu.style.top = '0px';
+    const menuRect = els.rowMenu.getBoundingClientRect();
+    const anchorRect = anchor?.getBoundingClientRect?.();
+    const margin = 8;
+    let left = x || anchorRect?.left || 0;
+    let top = y || (anchorRect ? anchorRect.bottom + 4 : 0);
+    left = Math.min(
+      Math.max(margin, left),
+      Math.max(margin, window.innerWidth - menuRect.width - margin),
+    );
+    top = Math.min(
+      Math.max(margin, top),
+      Math.max(margin, window.innerHeight - menuRect.height - margin),
+    );
+    els.rowMenu.style.left = `${Math.round(left)}px`;
+    els.rowMenu.style.top = `${Math.round(top)}px`;
+    const first = els.rowMenu.querySelector('button');
+    if (first) first.focus();
+  }
+
+  async function toggleFundMark(code, key) {
     const row = state.rows.find((item) => item.code === code);
     const mark = MARK_DEFS.find((item) => item.key === key);
     if (!row || !mark) return;
@@ -2275,13 +2505,6 @@
       (item) => item.key,
     );
 
-    button.disabled = true;
-    button.classList.toggle('is-active', !wasActive);
-    button.setAttribute('aria-pressed', String(!wasActive));
-    const assistive = button.querySelector('.visually-hidden');
-    if (assistive) {
-      assistive.textContent = `${wasActive ? '添加' : '取消'} ${mark.name} 标记：${row.name || row.code}`;
-    }
     try {
       const response = await fetch(`/api/marks/${encodeURIComponent(code)}`, {
         method: 'PUT',
@@ -2298,24 +2521,9 @@
       row.marks = Array.isArray(data?.marks) ? data.marks : ordered;
       renderTable();
       renderSummary();
-      const nextButton = els.tbody.querySelector(
-        `button[data-mark-code="${code}"][data-mark-key="${key}"]`,
-      );
-      if (nextButton) nextButton.focus();
-      else {
-        const filterButton = els.markFilters.querySelector(
-          `button[data-mark="${key}"]`,
-        );
-        if (filterButton) filterButton.focus();
-      }
+      const nameButton = els.tbody.querySelector(`button[data-fund-code="${code}"]`);
+      if (nameButton) nameButton.focus();
     } catch (err) {
-      button.disabled = false;
-      button.classList.toggle('is-active', wasActive);
-      button.setAttribute('aria-pressed', String(wasActive));
-      const assistive = button.querySelector('.visually-hidden');
-      if (assistive) {
-        assistive.textContent = `${wasActive ? '取消' : '添加'} ${mark.name} 标记：${row.name || row.code}`;
-      }
       showMessage(`保存标记失败：${err.message || '网络错误'}`, 'error');
     }
   }
@@ -2552,6 +2760,194 @@
     loadStockQuotes(row);
   }
 
+  function compareSeries(row, mode) {
+    const series = mode === 'daily' ? row.dailyGrowth : row.monthlyGrowth;
+    return Array.isArray(series) ? series : [];
+  }
+
+  function compareValue(row, key, mode) {
+    const item = compareSeries(row, mode).find((entry) =>
+      mode === 'daily' ? entry.date === key : entry.month === key,
+    );
+    return item && isNum(item.pct) ? item.pct : null;
+  }
+
+  function openCompareDialog(mode) {
+    const rows = selectedRows();
+    if (rows.length < 2) {
+      showMessage('请先点击基金行选择至少 2 只基金，再进行对比。', 'info');
+      return;
+    }
+    const columns = new Set();
+    for (const row of rows) {
+      for (const item of compareSeries(row, mode)) {
+        const key = mode === 'daily' ? item.date : item.month;
+        if (key) columns.add(key);
+      }
+    }
+    state.compare = {
+      mode,
+      columns: [...columns].sort().reverse(),
+      fundOrder: rows.map((row) => row.code),
+      sortKey: null,
+      direction: -1,
+    };
+    const compareTable = els.compareDialog.querySelector('.compare-table');
+    if (compareTable) {
+      compareTable.style.minInlineSize = `${78 + rows.length * 120}px`;
+    }
+    const desiredWidth = 78 + rows.length * 138 + 48;
+    els.compareDialog.style.inlineSize = `min(${Math.min(
+      1180,
+      Math.max(400, desiredWidth),
+    )}px, calc(100vw - 28px))`;
+    els.compareDialogTitle.textContent = mode === 'daily' ? '日涨幅对比' : '月涨幅对比';
+    els.compareDialogMeta.textContent = `已选 ${rows.length} 只基金 · 点击左侧日期/月份排列基金`;
+    els.compareNote.textContent =
+      mode === 'daily'
+        ? '左侧为日期、上方为基金；日涨跌幅来自最近 30 个交易日，缺失显示“—”。点击左侧日期可按该日涨跌幅排列基金。'
+        : '左侧为月份、上方为基金；月度涨跌幅按自然月的日涨跌幅复利计算，最多展示最近 12 个月，当前月可能只包含部分交易日。点击左侧月份可按该月涨跌幅排列基金。';
+    els.compareCaption.textContent =
+      mode === 'daily' ? '基金日涨跌幅对比' : '基金月度涨跌幅对比';
+    renderCompareDialog();
+    if (!els.compareDialog.open) els.compareDialog.showModal();
+  }
+
+  function renderCompareDialog() {
+    const { mode, columns, fundOrder, sortKey, direction } = state.compare;
+    const rowsByCode = new Map(selectedRows().map((row) => [row.code, row]));
+    const funds = fundOrder
+      .map((code) => rowsByCode.get(code))
+      .filter(Boolean);
+
+    els.compareEmpty.hidden = true;
+    els.compareTableWrap.hidden = columns.length === 0 || funds.length === 0;
+    if (!columns.length || !funds.length) {
+      els.compareEmpty.hidden = false;
+      els.compareEmpty.textContent = '所选基金没有可对比的历史涨跌幅数据。';
+      els.compareHead.replaceChildren();
+      els.compareBody.replaceChildren();
+      return;
+    }
+
+    const headRow = el('tr');
+    const corner = el('th', 'compare-date-head compare-corner', '日期');
+    corner.scope = 'col';
+    headRow.append(corner);
+    for (const fund of funds) {
+      const th = el('th', 'compare-fund-head');
+      th.scope = 'col';
+      th.dataset.compareFund = fund.code;
+      th.append(
+        el('strong', null, fund.name || fund.code),
+        el('span', 'compare-fund-code', fund.code),
+      );
+      headRow.append(th);
+    }
+    els.compareHead.replaceChildren(headRow);
+
+    const body = document.createDocumentFragment();
+    for (const key of columns) {
+      const tr = el('tr');
+      tr.dataset.compareDate = key;
+      const dateCell = el('th', 'compare-date-head');
+      dateCell.scope = 'row';
+      const active = sortKey === key;
+      const button = el(
+        'button',
+        `sort-btn compare-sort-btn${active ? ' is-sorted' : ''}`,
+        mode === 'daily' ? key.slice(5) : key,
+      );
+      button.type = 'button';
+      button.dataset.compareSortDate = key;
+      button.setAttribute('aria-pressed', String(active));
+      if (active) {
+        button.dataset.direction = direction === 1 ? 'ascending' : 'descending';
+      }
+      button.title =
+        mode === 'daily'
+          ? `按 ${key} 日涨跌幅排列基金`
+          : `按 ${key} 月度涨跌幅排列基金`;
+      dateCell.append(button);
+      tr.append(dateCell);
+
+      for (const fund of funds) {
+        const value = compareValue(fund, key, mode);
+        const td = el(
+          'td',
+          `compare-value ${trend(value)}`,
+          value === null ? '—' : formatPercent(value),
+        );
+        td.dataset.compareFund = fund.code;
+        td.title =
+          value === null ? `${key} 无数据` : `${key} ${formatPercent(value)}`;
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+    els.compareBody.replaceChildren(body);
+  }
+
+  function reorderCompareColumns(key, direction) {
+    const { mode } = state.compare;
+    const rows = selectedRows().slice().sort((a, b) => {
+      const va = compareValue(a, key, mode);
+      const vb = compareValue(b, key, mode);
+      if (va === null && vb === null) return a.code.localeCompare(b.code);
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return (va - vb) * direction;
+    });
+    const order = rows.map((row) => row.code);
+    state.compare.fundOrder = order;
+
+    const headerRow = els.compareHead.querySelector('tr');
+    const headerCells = new Map(
+      [...headerRow.querySelectorAll('th[data-compare-fund]')].map((th) => [
+        th.dataset.compareFund,
+        th,
+      ]),
+    );
+    const headFragment = document.createDocumentFragment();
+    for (const code of order) {
+      const th = headerCells.get(code);
+      if (th) headFragment.append(th);
+    }
+    headerRow.append(headFragment);
+
+    for (const tr of els.compareBody.querySelectorAll('tr[data-compare-date]')) {
+      const cells = new Map(
+        [...tr.querySelectorAll('td[data-compare-fund]')].map((td) => [
+          td.dataset.compareFund,
+          td,
+        ]),
+      );
+      const rowFragment = document.createDocumentFragment();
+      for (const code of order) {
+        const td = cells.get(code);
+        if (td) rowFragment.append(td);
+      }
+      tr.append(rowFragment);
+    }
+
+    for (const button of els.compareBody.querySelectorAll(
+      'button[data-compare-sort-date]',
+    )) {
+      const active = button.dataset.compareSortDate === key;
+      button.classList.toggle('is-sorted', active);
+      button.setAttribute('aria-pressed', String(active));
+      if (active) {
+        button.dataset.direction = direction === 1 ? 'ascending' : 'descending';
+      } else {
+        delete button.dataset.direction;
+      }
+    }
+    const label = mode === 'daily' ? key.slice(5) : key;
+    els.compareDialogMeta.textContent = `已选 ${rows.length} 只基金 · 按 ${label} ${
+      direction === 1 ? '升序' : '降序'
+    }排列`;
+  }
+
   function noteDialogRow() {
     return state.rows.find((row) => row.code === els.noteDialog.dataset.code) || null;
   }
@@ -2750,6 +3146,10 @@
       if (!Array.isArray(data?.rows)) throw new Error('数据接口返回格式异常');
 
       state.rows = data.rows;
+      const availableCodes = new Set(state.rows.map((row) => row.code));
+      for (const code of [...state.selectedCodes]) {
+        if (!availableCodes.has(code)) state.selectedCodes.delete(code);
+      }
       state.lastUpdated = data.generatedAt ? new Date(data.generatedAt) : new Date();
       renderTable();
       renderSummary();
@@ -2799,6 +3199,7 @@
       }
       if (!response.ok) throw new Error(data?.error || `移除失败（HTTP ${response.status}）`);
       state.rows = state.rows.filter((row) => row.code !== code);
+      state.selectedCodes.delete(code);
       renderTable();
       renderSummary();
       const cleared = data?.cleared || {};
@@ -2976,6 +3377,12 @@
     setCategory(button.dataset.category);
   });
 
+  els.ownedFilter.addEventListener('click', () => {
+    state.ownedOnly = !state.ownedOnly;
+    renderTable();
+    renderSummary();
+  });
+
   els.markFilters.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-mark]');
     if (!button || !els.markFilters.contains(button)) return;
@@ -2991,6 +3398,19 @@
   });
 
   els.clearThemeFilter.addEventListener('click', clearThemeFilter);
+  els.clearSelection.addEventListener('click', clearSelection);
+  els.selectAllBtn.addEventListener('click', () => {
+    const visibleRows = getFilteredRows();
+    if (!visibleRows.length) return;
+    const allVisibleSelected = visibleRows.every((row) =>
+      state.selectedCodes.has(row.code),
+    );
+    for (const row of visibleRows) {
+      if (allVisibleSelected) state.selectedCodes.delete(row.code);
+      else state.selectedCodes.add(row.code);
+    }
+    updateSelectionUi();
+  });
 
   els.filterInput.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && state.filter) {
@@ -3018,7 +3438,72 @@
     renderTable();
   });
 
+  els.tbody.addEventListener('contextmenu', (event) => {
+    const row = event.target.closest('#fundBody tr');
+    if (!row || !els.tbody.contains(row)) return;
+    const code = row.querySelector('th.col-code')?.textContent.trim();
+    if (!/^\d{6}$/.test(code || '')) return;
+    event.preventDefault();
+    hideTradePreview();
+    openRowMenu(
+      code,
+      event.clientX,
+      event.clientY,
+      event.target.closest('button[data-fund-code]') || row,
+    );
+  });
+
+  els.tbody.addEventListener('keydown', (event) => {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) {
+      return;
+    }
+    const nameButton = event.target.closest('button[data-fund-code]');
+    if (!nameButton) return;
+    event.preventDefault();
+    openRowMenu(nameButton.dataset.fundCode, 0, 0, nameButton);
+  });
+
+  els.rowMenu.addEventListener('click', (event) => {
+    const code = els.rowMenu.dataset.code;
+    if (!code) return;
+    const selectAction = event.target.closest('button[data-row-action="select"]');
+    if (selectAction) {
+      closeRowMenu();
+      toggleRowSelection(code);
+      return;
+    }
+    const compareAction = event.target.closest(
+      'button[data-row-action="compare-daily"], button[data-row-action="compare-monthly"]',
+    );
+    if (compareAction) {
+      const mode =
+        compareAction.dataset.rowAction === 'compare-daily' ? 'daily' : 'monthly';
+      closeRowMenu();
+      openCompareDialog(mode);
+      return;
+    }
+    const noteAction = event.target.closest('button[data-row-action="note"]');
+    if (noteAction) {
+      closeRowMenu();
+      showNoteDialog(code);
+      return;
+    }
+    const markAction = event.target.closest('button[data-row-mark]');
+    if (markAction) {
+      const key = markAction.dataset.rowMark;
+      closeRowMenu();
+      toggleFundMark(code, key);
+    }
+  });
+
   els.tbody.addEventListener('click', (event) => {
+    if (!event.target.closest('button, input, label, a, select, textarea')) {
+      const row = event.target.closest('tr[data-fund-code]');
+      if (row && els.tbody.contains(row)) {
+        toggleRowSelection(row.dataset.fundCode);
+        return;
+      }
+    }
     const noteButton = event.target.closest('button[data-note-code]');
     if (noteButton && els.tbody.contains(noteButton)) {
       showNoteDialog(noteButton.dataset.noteCode);
@@ -3027,15 +3512,6 @@
     const themeButton = event.target.closest('button[data-theme-name]');
     if (themeButton && els.tbody.contains(themeButton)) {
       toggleThemeFilter(themeButton.dataset.themeName);
-      return;
-    }
-    const markButton = event.target.closest('button[data-mark-code]');
-    if (markButton && els.tbody.contains(markButton)) {
-      toggleFundMark(
-        markButton.dataset.markCode,
-        markButton.dataset.markKey,
-        markButton,
-      );
       return;
     }
     const nameButton = event.target.closest('button[data-fund-code]');
@@ -3133,11 +3609,63 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Tab') touchPreviewSuppressed = false;
-    if (event.key === 'Escape') dismissTradePreview();
+    if (event.key === 'Escape') {
+      if (!els.rowMenu.hidden) {
+        closeRowMenu({ restoreFocus: true });
+        return;
+      }
+      dismissTradePreview();
+    }
   });
   window.addEventListener('scroll', handleTradePreviewScroll, { capture: true, passive: true });
   window.addEventListener('resize', hideTradePreview);
   window.addEventListener('blur', hideTradePreview);
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!els.rowMenu.hidden && !els.rowMenu.contains(event.target)) {
+      closeRowMenu();
+    }
+  });
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (!els.rowMenu.hidden) closeRowMenu();
+    },
+    { capture: true, passive: true },
+  );
+  window.addEventListener('resize', () => closeRowMenu());
+  window.addEventListener('blur', () => closeRowMenu());
+
+  els.wrapper.addEventListener(
+    'wheel',
+    (event) => {
+      if (event.ctrlKey) return;
+      const pixels = (value, mode) => {
+        if (mode === 1) return value * 16;
+        if (mode === 2) return value * window.innerHeight;
+        return value;
+      };
+      const deltaX = pixels(event.deltaX, event.deltaMode);
+      const deltaY = pixels(event.deltaY, event.deltaMode);
+      const canScrollX = els.wrapper.scrollWidth > els.wrapper.clientWidth + 1;
+
+      if (canScrollX && event.shiftKey && deltaY !== 0) {
+        event.preventDefault();
+        els.wrapper.scrollLeft += deltaY;
+        return;
+      }
+      if (canScrollX && Math.abs(deltaX) > Math.abs(deltaY)) {
+        event.preventDefault();
+        els.wrapper.scrollLeft += deltaX;
+        return;
+      }
+      if (deltaY !== 0) {
+        event.preventDefault();
+        window.scrollBy(0, deltaY);
+      }
+    },
+    { passive: false },
+  );
 
   els.growthDialogClose.addEventListener('click', () => els.growthDialog.close());
   els.growthLoadMore.addEventListener('click', loadMoreGrowth);
@@ -3196,6 +3724,21 @@
   els.removeDialog.addEventListener('close', () => {
     state.removeTarget = null;
   });
+  els.compareDialogClose.addEventListener('click', () => els.compareDialog.close());
+  const handleCompareSortClick = (event) => {
+    const button = event.target.closest('button[data-compare-sort-date]');
+    if (!button) return;
+    const key = button.dataset.compareSortDate;
+    if (state.compare.sortKey === key) {
+      state.compare.direction *= -1;
+    } else {
+      state.compare.sortKey = key;
+      state.compare.direction = -1;
+    }
+    reorderCompareColumns(key, state.compare.direction);
+  };
+  els.compareHead.addEventListener('click', handleCompareSortClick);
+  els.compareBody.addEventListener('click', handleCompareSortClick);
   els.aiDialogClose.addEventListener('click', () => els.aiDialog.close());
   els.holdingsDialogClose.addEventListener('click', () => els.holdingsDialog.close());
   els.holdingsDialog.addEventListener('close', () => {
@@ -3241,6 +3784,7 @@
       els.noteDialog,
       els.aiDialog,
       els.removeDialog,
+      els.compareDialog,
       els.holdingsDialog,
       els.valuationDialog,
     ]) {
