@@ -9,6 +9,7 @@ const {
   buildRow,
   extractDailyHistory,
   extractFundInterpretation,
+  normalizeHistory,
   num,
 } = require('./lib/aggregate');
 const {
@@ -30,19 +31,43 @@ const {
   serializePurchases,
 } = require('./lib/purchases');
 const { createTiantianClient } = require('./lib/tiantian');
+const { createHolidayCalendar } = require('./lib/holiday');
 
 const PORT = Number(process.env.PORT || 5180);
 const HOST = process.env.HOST || '127.0.0.1';
 const CACHE_TTL_MS = Number(process.env.CACHE_TTL_MS || 5 * 60 * 1000);
+const OVERVIEW_TTL_MS = Number(process.env.OVERVIEW_TTL_MS || 6 * 60 * 60 * 1000);
+const POSITION_TTL_MS = Number(process.env.POSITION_TTL_MS || 24 * 60 * 60 * 1000);
+const AI_TTL_MS = Number(process.env.AI_TTL_MS || 6 * 60 * 60 * 1000);
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 20000);
 const FUND_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.FUND_CONCURRENCY || 4)));
-const MAX_WATCHLIST = Math.max(1, Math.min(300, Number(process.env.MAX_WATCHLIST || 100)));
+const MAX_WATCHLIST = Math.max(1, Math.min(400, Number(process.env.MAX_WATCHLIST || 400)));
 const MAX_QUERY = Math.max(MAX_WATCHLIST, 100);
 const MAX_STOCK_QUERY = 50;
 const HISTORY_PAGE_SIZE = 240;
+const AUTO_REFRESH = !['0', 'false', 'no', 'off'].includes(
+  String(process.env.AUTO_REFRESH || 'true').toLowerCase(),
+);
+const DEFAULT_AUTO_CHECK_TIMES = [
+  '15:10',
+  '16:30',
+  '18:00',
+  '19:30',
+  '20:00', '20:10', '20:20', '20:30', '20:40', '20:50',
+  '21:00', '21:10', '21:20', '21:30',
+  '21:45', '22:00', '22:15', '22:30',
+  '23:00', '23:30',
+];
+const AUTO_CHECK_TIMES = new Set(
+  (process.env.AUTO_CHECK_TIMES || DEFAULT_AUTO_CHECK_TIMES.join(','))
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => /^\d{2}:\d{2}$/.test(value)),
+);
 
 // TiantianFundApi 中用到的六个数据接口已迁入 lib/tiantian.js；另加一个 AI 基金解读兜底接口。
 const tiantian = createTiantianClient({ timeoutMs: UPSTREAM_TIMEOUT_MS });
+const holidayCalendar = createHolidayCalendar({ timeoutMs: 5000 });
 const UPSTREAM_CALLS = Object.freeze({
   jjxqy1_2: tiantian.getFundOverview, // 基金概况、阶段涨幅、特色数据
   jjxqy2: tiantian.getFundPosition, // 持仓与资产配置
@@ -152,6 +177,8 @@ function normalizeCodes(values) {
 
 const cache = new Map();
 const inflight = new Map();
+// 每只基金最近一次历史净值日期，以及最近一次完成概况+持仓全量刷新的日期。
+const fundStates = new Map();
 
 async function fetchUpstream(name, params = {}, { force = false, ttl = CACHE_TTL_MS } = {}) {
   const call = UPSTREAM_CALLS[name];
@@ -193,6 +220,11 @@ async function fetchUpstream(name, params = {}, { force = false, ttl = CACHE_TTL
   }
 }
 
+function latestHistoryDate(history) {
+  const rows = normalizeHistory(history);
+  return rows.length ? rows[rows.length - 1].date : null;
+}
+
 async function mapLimit(items, limit, worker) {
   const results = new Array(items.length);
   let cursor = 0;
@@ -207,15 +239,51 @@ async function mapLimit(items, limit, worker) {
   return results;
 }
 
-async function fetchFundRow(code, refresh) {
-  const options = { force: refresh };
+async function fetchFundRow(code, mode = 'auto') {
+  const forceAll = mode === 'force';
+  const checkNow = mode === 'smart';
+  const previous = fundStates.get(code) || null;
+  const warnings = [];
+  const historyParams = {
+    FCODE: code,
+    pageIndex: 1,
+    pagesize: HISTORY_PAGE_SIZE,
+  };
+
+  let history = null;
+  let historyFresh = false;
+  let historyError = null;
+  try {
+    history = await fetchUpstream('fundMNHisNetList', historyParams, {
+      force: forceAll || checkNow,
+    });
+    historyFresh = true;
+  } catch (err) {
+    historyError = err;
+    try {
+      history = await fetchUpstream('fundMNHisNetList', historyParams);
+    } catch {
+      history = null;
+    }
+  }
+
+  const navDate = latestHistoryDate(history);
+  const needsFullRefresh =
+    forceAll ||
+    !previous ||
+    (navDate !== null && navDate !== previous.fullRefreshNavDate);
+  const fundOptions = { force: needsFullRefresh };
   const settled = await Promise.allSettled([
-    fetchUpstream('jjxqy1_2', { fcode: code }, options),
-    fetchUpstream('jjxqy2', { fcode: code }, options),
-    fetchUpstream('fundMNHisNetList', { FCODE: code, pageIndex: 1, pagesize: HISTORY_PAGE_SIZE }, options),
+    fetchUpstream('jjxqy1_2', { fcode: code }, {
+      ...fundOptions,
+      ttl: OVERVIEW_TTL_MS,
+    }),
+    fetchUpstream('jjxqy2', { fcode: code }, {
+      ...fundOptions,
+      ttl: POSITION_TTL_MS,
+    }),
   ]);
 
-  const warnings = [];
   const unwrap = (result, label) => {
     if (result.status === 'fulfilled') return result.value;
     const reason = result.reason?.message || '未知错误';
@@ -223,9 +291,13 @@ async function fetchFundRow(code, refresh) {
     return null;
   };
 
+  if (historyError) {
+    const reason = historyError.message || '未知错误';
+    warnings.push(reason.startsWith('历史净值') ? reason : `历史净值获取失败：${reason}`);
+  }
+
   const overview = unwrap(settled[0], '基金概况');
   const position = unwrap(settled[1], '持仓配置');
-  const history = unwrap(settled[2], '历史净值');
 
   if (overview && overview.success === false) {
     warnings.push(`基金概况返回异常${overview.firstError ? `：${overview.firstError}` : ''}`);
@@ -282,7 +354,10 @@ async function fetchFundRow(code, refresh) {
       const interpretation = await fetchUpstream(
         'fundInterpretationV2',
         { fundCode: code },
-        options,
+        {
+          force: forceAll || needsFullRefresh,
+          ttl: AI_TTL_MS,
+        },
       );
       row.aiSummary = extractFundInterpretation(interpretation);
     } catch {
@@ -290,7 +365,80 @@ async function fetchFundRow(code, refresh) {
     }
   }
   row.warnings = warnings;
-  return row;
+
+  const overviewOk = settled[0].status === 'fulfilled';
+  const positionOk = settled[1].status === 'fulfilled';
+  const fullyRefreshed =
+    needsFullRefresh && historyFresh && overviewOk && positionOk;
+  const navUpdated = Boolean(
+    navDate && (!previous || navDate !== previous.observedNavDate),
+  );
+  if (navDate) {
+    fundStates.set(code, {
+      observedNavDate: navDate,
+      fullRefreshNavDate: fullyRefreshed
+        ? navDate
+        : previous?.fullRefreshNavDate || null,
+    });
+  } else if (previous) {
+    fundStates.set(code, previous);
+  }
+
+  return {
+    row,
+    meta: {
+      code,
+      navDate,
+      navUpdated,
+      fullyRefreshed,
+      error: Boolean(historyError && !history),
+    },
+  };
+}
+
+let schedulerLastSlot = null;
+let schedulerRunning = false;
+let schedulerLastRunAt = null;
+let schedulerLastChecked = 0;
+
+async function runScheduledRefresh(now = new Date()) {
+  if (!AUTO_REFRESH || schedulerRunning) return;
+  const dateKey = holidayCalendar.dateKeyInTimeZone(now);
+  const timeKey = holidayCalendar.timeKeyInTimeZone(now);
+  if (!AUTO_CHECK_TIMES.has(timeKey)) return;
+  const slot = `${dateKey} ${timeKey}`;
+  if (schedulerLastSlot === slot) return;
+  schedulerLastSlot = slot;
+
+  if (!(await holidayCalendar.isTradingDay(dateKey))) return;
+
+  const codes = [...watchlist].filter(
+    (code) => fundStates.get(code)?.fullRefreshNavDate !== dateKey,
+  );
+  if (!codes.length) return;
+
+  schedulerRunning = true;
+  schedulerLastRunAt = new Date().toISOString();
+  schedulerLastChecked = codes.length;
+  try {
+    await mapLimit(codes, FUND_CONCURRENCY, async (code) => {
+      try {
+        await fetchFundRow(code, 'smart');
+      } catch (err) {
+        logError(`定时检查基金 ${code} 失败`, err);
+      }
+    });
+  } finally {
+    schedulerRunning = false;
+  }
+}
+
+function startScheduler() {
+  if (!AUTO_REFRESH) return;
+  const timer = setInterval(() => {
+    void runScheduledRefresh().catch((err) => logError('定时刷新失败', err));
+  }, 30 * 1000);
+  timer.unref();
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +664,10 @@ async function handleFunds(req, res, url) {
   const refresh = ['1', 'true', 'yes', 'on'].includes(
     String(url.searchParams.get('refresh') || '').toLowerCase(),
   );
+  const check = ['1', 'true', 'yes', 'on'].includes(
+    String(url.searchParams.get('check') || '').toLowerCase(),
+  );
+  const mode = refresh ? 'force' : check ? 'smart' : 'auto';
 
   if (codes.length > MAX_QUERY) {
     throw new HttpError(400, `一次最多查询 ${MAX_QUERY} 只基金`);
@@ -526,44 +678,71 @@ async function handleFunds(req, res, url) {
   }
 
   const startedAt = Date.now();
-  const rows = await mapLimit(codes, FUND_CONCURRENCY, async (code) => {
+  const results = await mapLimit(codes, FUND_CONCURRENCY, async (code) => {
     try {
-      return await fetchFundRow(code, refresh);
+      return await fetchFundRow(code, mode);
     } catch (err) {
       logError(`加载基金 ${code} 失败`, err);
       return {
-        code,
-        name: null,
-        type: null,
-        category: 'bond',
-        company: null,
-        navDate: null,
-        dayGrowth: null,
-        isMoneyFund: false,
-        dailyGrowth: [],
-        monthlyGrowth: [],
-        stdDev90d: null,
-        historyTotal: 0,
-        growth: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
-        growthSource: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
-        growthRank: { m1: null, m3: null, m6: null, y1: null },
-        allocation: null,
-        bondAllocation: null,
-        holdings: null,
-        sinaValuation: null,
-        highlight: null,
-        trade: null,
-        relatedThemes: [],
-        aiSummary: null,
-        marks: [],
-        note: null,
-        available: false,
-        warnings: [`加载失败：${err.message || '未知错误'}`],
+        row: {
+          code,
+          name: null,
+          type: null,
+          category: 'bond',
+          company: null,
+          navDate: null,
+          dayGrowth: null,
+          isMoneyFund: false,
+          dailyGrowth: [],
+          monthlyGrowth: [],
+          stdDev90d: null,
+          historyTotal: 0,
+          growth: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
+          growthSource: { d3: null, w1: null, w2: null, m1: null, m3: null, m6: null, y1: null },
+          growthRank: { m1: null, m3: null, m6: null, y1: null },
+          allocation: null,
+          bondAllocation: null,
+          holdings: null,
+          sinaValuation: null,
+          highlight: null,
+          trade: null,
+          relatedThemes: [],
+          aiSummary: null,
+          marks: [],
+          note: null,
+          available: false,
+          warnings: [`加载失败：${err.message || '未知错误'}`],
+        },
+        meta: {
+          code,
+          navDate: null,
+          navUpdated: false,
+          fullyRefreshed: false,
+          error: true,
+        },
       };
     }
   });
+  const rows = results.map((result) => result.row);
+  const meta = {
+    mode,
+    checked: codes.length,
+    navUpdated: results
+      .filter((result) => result.meta.navUpdated)
+      .map((result) => result.meta.code),
+    fullyRefreshed: results
+      .filter((result) => result.meta.fullyRefreshed)
+      .map((result) => result.meta.code),
+    errors: results
+      .filter((result) => result.meta.error)
+      .map((result) => result.meta.code),
+  };
+  meta.unchanged = Math.max(0, meta.checked - meta.navUpdated.length);
 
-  const valuation = await fetchSinaValuations(codes, refresh);
+  const valuationCodes = rows
+    .filter((row) => row.category !== 'bond' && row.available !== false)
+    .map((row) => row.code);
+  const valuation = await fetchSinaValuations(valuationCodes, refresh);
   for (const row of rows) {
     row.sinaValuation = valuation.byCode.get(row.code) || null;
     row.purchase = purchases[row.code] || null;
@@ -575,7 +754,9 @@ async function handleFunds(req, res, url) {
     generatedAt: new Date().toISOString(),
     elapsedMs: Date.now() - startedAt,
     codes,
+    sinaValuationCodes: valuationCodes,
     rows,
+    meta,
     sinaValuationError: valuation.error,
   });
 }
@@ -792,6 +973,7 @@ async function handleWatchlistRemove(req, res, code) {
   delete purchases[code];
   delete fundMarks[code];
   delete fundNotes[code];
+  fundStates.delete(code);
 
   const writes = [];
   if (cleared.purchases) writes.push(savePurchases());
@@ -813,6 +995,15 @@ async function handleApi(req, res, url, pathname) {
       ok: true,
       dataSource: 'tiantian-direct',
       upstream: Object.keys(UPSTREAM_CALLS),
+      autoRefresh: {
+        enabled: AUTO_REFRESH,
+        timeZone: 'Asia/Shanghai',
+        checkTimes: [...AUTO_CHECK_TIMES].sort(),
+        running: schedulerRunning,
+        lastSlot: schedulerLastSlot,
+        lastRunAt: schedulerLastRunAt,
+        lastChecked: schedulerLastChecked,
+      },
       time: new Date().toISOString(),
     });
   }
@@ -1016,6 +1207,7 @@ async function start() {
       `自选基金 ${watchlist.length} 只，购买记录 ${Object.keys(purchases).length} 只，标记 ${Object.keys(fundMarks).length} 只，备注 ${Object.keys(fundNotes).length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`,
     );
   });
+  startScheduler();
   const shutdown = (signal) => {
     console.log(`\n收到 ${signal}，正在关闭…`);
     server.close(() => process.exit(0));

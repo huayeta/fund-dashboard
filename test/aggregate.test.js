@@ -840,6 +840,22 @@ test('buildRow 在日涨跌幅缺失时用最新净值日涨跌幅；不足 20 �
   assert.equal(row.bondAllocation, null);
 });
 
+test('navDate 只取历史净值最新日期，不回退到 baseInfo', () => {
+  const overview = {
+    data: {
+      baseInfo: [{ FCODE: '123456', SHORTNAME: '测试基金', FTYPE: '股票型', FSRQ: '2024-05-31' }],
+    },
+  };
+  const history = {
+    Datas: [
+      { FSRQ: '2024-05-30', DWJZ: '1.10', JZZZL: '0.50' },
+      { FSRQ: '2024-05-29', DWJZ: '1.09', JZZZL: '0.20' },
+    ],
+  };
+  assert.equal(buildRow('123456', { overview, history }).navDate, '2024-05-30');
+  assert.equal(buildRow('123456', { overview }).navDate, null);
+});
+
 test('buildRow 在上游完全缺失时安全返回不可用行', () => {
   const row = buildRow('999999', {});
   assert.equal(row.code, '999999');

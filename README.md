@@ -35,7 +35,7 @@ node server.js
 - **19 列数据**：最前方“持有”列为复选框，数值列右对齐；“资产配置”与“特色数据”合并在同一列，名称列相应加宽到 180px；购买记录独立成列。列表不设置内部纵向滚动，所有自选行随页面完整展开；窗口或容器较窄时自动改为卡片式布局，手机上整页滚动，不会出现横向挤压。
 - **排序**：点击“代码、名称、新浪估值、日涨幅、近 3 天、近 1 周、近 2 周 … 近 1 年、90日标准差”等表头切换升序/降序；券种分类表头另设两个仅显示箭头的独立排序按钮，分别按利率债和信用债占净值比排序，悬停 `title` 可区分，读屏使用各自的 `aria-label`。空值始终排在末尾，同时更新 `aria-sort` 和当前按钮的箭头。新浪估值、日涨幅的排序箭头后还会显示当前筛选范围内“N ↑（上涨，红色）/ M ↓（下跌，绿色）”的数量，悬停和读屏会补充持平/无数据数量。
 - **涨幅排名**：日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3 月、近 6 月、近 1 年的每个数值后紧跟同分类排名（名次/总数），如 +0.63% 后紧跟“2/8”表示该基金在当前自选列表的股基分类中排第 2、股基共 8 只；排名本身不显示分类字样，悬停排名或读屏说明会给出所属分类。按股基 / 债基 / QDII 分类分别从高到低排名；相同（按页面两位小数）数值并列且后续名次跳号；缺失值不参与比较，也不显示排名；分类总数始终等于该分类的基金只数。排名随自选增删动态重算，不受搜索、分类筛选或表头排序影响。
-- **新浪估值**：新增“新浪估值”列，批量请求新浪财经 `mySinaFundValuation`（`https://hq.sinajs.cn/list=fu_...`）显示 `changePct` 估值涨跌（红涨绿跌）和估值时间（`date` 的月日 + `time` 的时:分，如“12-18 16:05”，不显示秒），悬停可看估值日期与偏差；没有估值数据的基金显示“暂无估值”。点击“新浪估值”表头可按估值涨跌排序；点击数值打开弹窗，按 `https://image.sinajs.cn/newchart/v5/fundpre/min_s/{基金代码}.gif`（替换为当前基金代码）显示新浪基金估值分时走势图。
+- **新浪估值**：新增“新浪估值”列，只对非债基批量请求新浪财经 `mySinaFundValuation`（`https://hq.sinajs.cn/list=fu_...`）显示 `changePct` 估值涨跌（红涨绿跌）和估值时间（`date` 的月日 + `time` 的时:分，如“12-18 16:05”，不显示秒），悬停可看估值日期与偏差；债基/货币基金不请求新浪估值，直接显示“暂无估值”。点击“新浪估值”表头可按估值涨跌排序；点击数值打开弹窗，按 `https://image.sinajs.cn/newchart/v5/fundpre/min_s/{基金代码}.gif`（替换为当前基金代码）显示新浪基金估值分时走势图。
 - **90日标准差**：新增“90日标准差”列，取最近 90 个交易日日涨跌幅（%）的样本标准差（除以 n−1，未年化），用于衡量波动，数值越大表示波动越大。点击表头可按该值升降序排序，缺失值置底；悬停可看 90 个交易日的起止日期。历史不足 90 个交易日或窗口内任一日涨跌幅缺失时显示“—”，货币基金不适用日涨跌幅口径也显示“—”。
 - **日涨幅详情**：点击基金名称打开弹窗，显示最新日涨幅、净值日期、历史样本与上涨/下跌天数，并以表格逐日列出日涨跌幅（按净值日期从新到旧）；底部“加载更多”按每页 30 个交易日拉取更早的历史，并显示已加载/总数；货币基金会提示不适用普通基金日涨跌幅口径。
 - **相关主题与 AI 秒懂**：名称下方显示上游 `fundRelateTheme` 的相关主题标签（如半导体、电子、TMT、高端制造）。每个主题标签可点击：点击后高亮并筛选当前列表，只保留具有该主题的基金；再次点击取消筛选。支持同时选择多个主题（OR），表格上方显示当前主题筛选条并可一键清除。AI 秒懂优先使用 `fundHoldAiReportInfo.text_summary`，拿不到时再请求 `fundInterpretationV2` 的 `fundInterpret.fundInterpret.summary`，有内容时显示“AI 秒懂”按钮，点击打开弹窗查看 AI 摘要与相关主题。主题标签和两个来源的 AI 摘要都缺失时不显示对应元素。
@@ -53,12 +53,12 @@ node server.js
 - **交易规则**：表格下方提供常见场外基金交易规则，包括 T 日 15:00 卖出截止、确认与到账时间、费用及场内 ETF/LOF 差异；通用规则不能替代具体基金合同和销售机构页面。
 - **添加基金**：在顶部输入框输入 6 位基金代码（支持一次输入多个，用空格、逗号或顿号分隔），或输入基金名称/拼音缩写后从联想列表中选择。键盘可用 `↑`、`↓`、`Enter`、`Esc`。
 - **移除基金**：点击每行（每张卡片）的“移除”按钮先打开确认弹窗，确认后才移除并保存；同时清理该基金的购买记录、emoji 标记和备注。
-- **手动刷新**：点击右上角“刷新数据”，本次请求跳过看板的内存缓存，重新向上游取数。一次性加载多只基金时并发为 4，界面显示加载状态。
+- **检查更新 / 强制刷新**：右上角“检查更新”会立即重新请求每只基金的历史净值；只有净值日期变化时才同步刷新概况和持仓，未变化时继续使用长缓存。“强制刷新”会绕过全部基金缓存，重新请求概况、持仓和历史净值。一次性加载多只基金时并发为 4，界面显示加载状态。
 - **列表概览**：显示基金数量、可排序提示、最新数据时间等信息。
 - **主题与可访问性**：跟随系统浅色/深色主题；有“跳到基金表格”跳转链接、可见焦点环、语义化表格和 `aria-live` 状态提示；对 `prefers-reduced-motion`、`forced-colors` 做了适配。
 - **安全渲染**：所有动态文本均通过 DOM 的 `textContent` 写入，不使用 `innerHTML`；响应带 CSP、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy` 等响应头。
 
-默认自选 11 只基金，首次启动（或自选文件不可用时）会自动生成自选列表，上限默认 100 只（由 `MAX_WATCHLIST` 控制）。自选保存于 `data/watchlist.json`，购买记录保存于 `data/purchases.json`，emoji 标记保存于 `data/marks.json`，备注保存于 `data/notes.json`，都只保存在本机且已加入 `.gitignore`；删除自选文件并重启可恢复默认 11 只，删除对应数据文件会清空购买记录、标记或备注。
+默认自选 11 只基金，首次启动（或自选文件不可用时）会自动生成自选列表，上限默认 400 只（由 `MAX_WATCHLIST` 控制）。自选保存于 `data/watchlist.json`，购买记录保存于 `data/purchases.json`，emoji 标记保存于 `data/marks.json`，备注保存于 `data/notes.json`，都只保存在本机且已加入 `.gitignore`；删除自选文件并重启可恢复默认 11 只，删除对应数据文件会清空购买记录、标记或备注。
 
 ### 表格字段与计算口径
 
@@ -81,7 +81,7 @@ node server.js
 | 资产配置 / 特色数据 | 上半部分：股票/债券/现金/其他/基金占比（%）；下半部分：近 1 年最大回撤、夏普比率、波动率、跟踪误差，每行两项；不展示报告期和榜单标签 | 资产配置来自 `jjxqy2` 的 `fundAssetAllocationByDate`（取最新且有数据的一条，字段 `GP`、`ZQ`、`HB`、`QT`、`JJ`）；特色数据来自 `jjxqy1_2` 的 `uniqueInfo[0]`（`MAXRETRA1`、`SHARP1`、`STDDEV1`、`TRKERROR1` 及对应排名，`LABELINFO` 不再展示） |
 | 券种分类 | 最新报告期利率债、信用债、可转债、其他债券占净值比（%）；每个有值的券种单独一行、上下排列；表头两个箭头分别按利率债或信用债占比排序（悬停 title 区分）；单元格可点击打开基金持仓弹窗 | `jjxqy2` 的 `fundBondInvestDistri`：`BONDTYPENEW` 为 2 / 1 / 3 / 4 时分别映射利率债 / 信用债 / 可转债 / 其他，取对应 `PCTNV`；排序使用 `bondAllocation.interestRate` / `credit` |
 | 基金持仓（点击券种分类） | 重仓股票与重仓债券左右两栏，各自列示合计占净值比、名称/代码、占净值比、较上期变化；股票另列行业、持股数（万股）和打开弹窗时实时获取的涨跌，债券另列类型（`BONDTYPE` 映射）与有值时的评级 | `jjxqy2` 的 `fundInverstPosition.fundStocks` / `fundInverstPosition.fundboods`；报告期取 `expansion`（缺失时退回 `fundBondInvestDistri` 最新 `REPORTDATE`）；股票涨跌来自 `myQQStock` |
-| 净值日期 | 最新净值日期；日期下方显示基金类型与基金公司 | `baseInfo.FSRQ`，缺失时退回历史净值最新日期；类型/公司来自 `baseInfo` |
+| 净值日期 | 最新净值日期；日期下方显示基金类型与基金公司 | `fundMNHisNetList` 的 `Datas[]` 按日期升序后最新一条的 `FSRQ`；类型/公司来自 `baseInfo` |
 | 卖出费 / 限购 | 上下排列“X天免”或“通常免赎回费”标签与限购摘要 | `jjxqy1_2` 的 `rateInfo.sh`（`time` / `money` + `rate`）、`rateInfo.SHZT`、`rateInfo.SGZT`、`rateInfo.MAXSG` 与 `riskInfo.sgztMark` / `tradeMarkList`；`MAXSG` 仅在该基金为限购状态时作为单日累计上限；免赎回费天数由前端从 `rateInfo.sh` 的 0 费率档位条件解析 |
 | 购买记录 / 赎回费 | 逐笔显示完整购买时间；每档一行显示“费率，N天后15:00售出”，悬停显示具体日期；整列可点击打开购买记录弹窗 | 本地 `data/purchases.json` 的 `entries` + 行内 `trade.redemption.fees`；按 15:00 确认规则、周末顺延和自然日计算，详见下方口径 |
 | 操作 | 点击“移除”先确认，确认后移除基金并同步清理其购买记录、emoji 标记和备注 | 调用 `DELETE /api/watchlist/:code` |
@@ -89,7 +89,7 @@ node server.js
 补充说明：
 
 - **涨幅排名口径**：排名由前端 `public/ranking.js` 的 `computeGrowthRanks` 基于当前自选列表的全部行计算，不在服务端缓存；各分类的 `total` 是该分类的基金只数（含该指标缺失的基金），每项 `rank` 为 1 + 严格高于该基金(按两位小数比较)的只数。该排名是“当前自选内同分类排名”，不是全市场同类排名；页面不含涨幅数值的单元格不显示排名。`/api/funds` 的 `growthRank` 仍是上游官方区间排名字段，不参与此自选内排名的显示。
-- **新浪估值口径**：`getSinaFundValuations` 迁自 TiantianFundApi 的 `src/module/mySinaFundValuation.js`，一次请求把全部自选基金代码拼成 `fu_025687,fu_110022,…` 批量查询；响应是 GB18030 文本，按原模块字段解析并计算 `deviation`。`changePct` 为百分数（如 `0.7174` 显示为 `+0.72%`）；没有 `fu_` 行情的基金（如货币基金/纯债基金）`sinaValuation` 为 `null`，显示“暂无估值”。估值图片仅按基金代码拼出固定新浪地址，不加代理缓存；弹窗图片加载失败时显示对应提示。
+- **新浪估值口径**：`getSinaFundValuations` 迁自 TiantianFundApi 的 `src/module/mySinaFundValuation.js`，一次请求把当前自选中的非债基代码拼成 `fu_025687,fu_110022,…` 批量查询；债基和货币基金不会进入新浪估值请求。响应是 GB18030 文本，按原模块字段解析并计算 `deviation`。`changePct` 为百分数（如 `0.7174` 显示为 `+0.72%`）；没有 `fu_` 行情的基金 `sinaValuation` 为 `null`，显示“暂无估值”。估值图片仅按基金代码拼出固定新浪地址，不加代理缓存；弹窗图片加载失败时显示对应提示。
 - **90日标准差口径**：取最近 90 个交易日（按历史净值日期升序的最后 90 条）的日涨跌幅 `JZZZL`（百分数），计算样本标准差 `sqrt(Σ(xᵢ − x̄)² / (n − 1))`，结果单位为 %，未年化。窗口不足 90 条或其中任一日涨跌幅缺失/非数字时返回 `null`，页面显示“—”；货币基金返回 `null`，避免把货币基金日涨跌幅为 0 误算成“零波动”。前端按 `stdDev90d.value` 的数值排序（首次点击降序，再点升序），缺失值始终置底。
 - **近 1 月改为交易日口径**：非货币基金固定取最近 20 个交易日日涨跌幅复利，即使上游有官方近 1 月值也不采用；近 3 月/6 月/1 年仍优先使用上游官方区间涨幅，官方值缺失时才按历史净值估算。`growthSource` 会标明 `official` 或 `calc`。
 - **近 1 周 / 近 2 周分别按 5 / 10 个交易日近似**，不是自然日 7 / 14 天；节假日会导致实际日期跨度大于自然日。两者和近 3 天一样按日涨跌幅复利，即 `(∏(1 + 每日涨跌幅/100) − 1) × 100%`，不是把每日涨幅直接相加。
@@ -112,56 +112,67 @@ node server.js
 | `PORT` | `5180` | 看板 HTTP 服务端口 |
 | `HOST` | `127.0.0.1` | 监听地址。默认只允许本机访问，请勿在无防护的情况下改为公网地址 |
 | `CACHE_TTL_MS` | `300000`（5 分钟） | 上游响应内存缓存时长 |
+| `OVERVIEW_TTL_MS` | `21600000`（6 小时） | 基金概况 `jjxqy1_2` 缓存时长 |
+| `POSITION_TTL_MS` | `86400000`（24 小时） | 持仓配置 `jjxqy2` 缓存时长 |
+| `AI_TTL_MS` | `21600000`（6 小时） | AI 基金解读兜底缓存时长 |
+| `AUTO_REFRESH` | `true` | 是否启用交易日 15:10–23:30 的定时净值检查；设为 `false` 可关闭 |
+| `AUTO_CHECK_TIMES` | 见下方时间表 | 自定义定时检查时刻，逗号分隔的 `HH:MM`，主要用于测试或调整节奏 |
 | `UPSTREAM_TIMEOUT_MS` | `20000` | 单次直连上游数据的超时时间（毫秒） |
 | `FUND_CONCURRENCY` | `4` | 批量取基金时的并发数，限制在 1–8 |
-| `MAX_WATCHLIST` | `100` | 自选基金数量上限，限制在 1–300 |
+| `MAX_WATCHLIST` | `400` | 自选基金数量上限，限制在 1–400 |
+
+> 自选上限提高到 400 后，首次冷启动或强制刷新会为最多 400 只基金请求概况、持仓和历史净值，按默认并发 4 可能耗时较长，也可能触发上游限流；定时检查每个时间点最多产生 400 个历史净值请求。生产环境建议先分批添加并让缓存逐步预热。
 
 ### 缓存与刷新机制
 
 上游缓存只保存在看板 Node 进程的内存里，不写入磁盘；服务重启后清空，启动时也不会预取。API 响应带 `Cache-Control: no-store`，前端请求也使用 `cache: 'no-store'`，因此浏览器不会缓存基金数据。
 
-服务端使用两个 `Map`：
+服务端使用三个 `Map`：
 
 - `cache`：保存成功取得的上游原始 JSON，并记录过期时间。
 - `inflight`：保存正在请求中的 Promise，相同请求同时到达时合并为一次上游请求。
+- `fundStates`：保存每只基金最近观测到的历史净值日期，以及最近一次概况+持仓全量刷新所对应的净值日期。
 
-缓存按“接口名 + 请求参数”区分，当前缓存六类数据：
+缓存按“接口名 + 请求参数”区分，当前缓存以下数据：
 
 | 数据 | 缓存键示例 | 默认 TTL | 缓存内容 |
 | --- | --- | --- | --- |
-| 基金概况、阶段涨幅、特色数据、卖出费/限购 | `jjxqy1_2?fcode=025687` | 5 分钟 | `jjxqy1_2` 完整原始响应 |
-| 资产配置、券种分类、持仓 | `jjxqy2?fcode=025687` | 5 分钟 | `jjxqy2` 完整原始响应 |
+| 基金概况、阶段涨幅、特色数据、卖出费/限购 | `jjxqy1_2?fcode=025687` | 6 小时 | `jjxqy1_2` 完整原始响应 |
+| 资产配置、券种分类、持仓 | `jjxqy2?fcode=025687` | 24 小时 | `jjxqy2` 完整原始响应 |
 | 历史净值（首屏） | `fundMNHisNetList?FCODE=025687&pageIndex=1&pagesize=240` | 5 分钟 | 首屏 240 条历史净值记录 |
 | 历史净值（加载更多） | `fundMNHisNetList?FCODE=025687&pageIndex=2&pagesize=30` | 5 分钟 | 对应分页的 30 条历史净值记录 |
-| 基金搜索联想 | `fundSearch?key=易方达&m=1` | **60 秒** | 当前关键词的搜索响应 |
-| 重仓股票实时行情 | `myQQStock?codes=688361,688200,…` | **不读取缓存**，每次打开持仓弹窗强制刷新 | 腾讯行情批量响应（结果仍写入 5 秒缓存供并发合并） |
-| 新浪基金估值 | `mySinaFundValuation?codes=025687,110022,…` | 60 秒（`refresh=1` 时强制刷新） | 新浪 `fu_` 批量估值响应 |
+| AI 基金解读兜底 | `fundInterpretationV2?fundCode=025687` | 6 小时 | AI 解读响应 |
+| 基金搜索联想 | `fundSearch?key=易方达&m=1` | 60 秒 | 当前关键词的搜索响应 |
+| 重仓股票实时行情 | `myQQStock?codes=688361,688200,…` | 不读取缓存，每次打开持仓弹窗强制刷新 | 腾讯行情批量响应（结果仍写入 5 秒缓存供并发合并） |
+| 新浪基金估值 | `mySinaFundValuation?codes=025687,110022,…` | 60 秒（强制刷新时跳过） | 新浪 `fu_` 批量估值响应 |
 
-表格行和指标不单独缓存；即使三个上游接口都命中缓存，`/api/funds` 每次仍会重新执行 `buildRow`，计算日涨幅、近 3 天/1 周/2 周/1 月、资产配置和券种分类等字段。
+净值日期以历史净值 `fundMNHisNetList` 的最新 `FSRQ` 为准。每次“检查更新”先请求每只基金的历史净值；如果日期没有变化，只重新执行 `buildRow`，不会请求概况和持仓。只有日期变化时，才强制刷新该基金的 `jjxqy1_2`、`jjxqy2` 和必要的 AI 兜底。
 
-`/api/funds` 首屏对历史净值固定请求 `pageIndex=1&pagesize=240`，用于表格指标计算；弹窗点击“加载更多”时按 `pageIndex=2、3…&pagesize=30` 拉取更早记录。上游返回的 `TotalCount` 决定总条数，老基金和货币基金可达数千条，因此完整历史不限于 240 条，每页响应分别按 5 分钟缓存。首屏 240 条历史中：
-
-- 近 3 天/1 周/2 周/1 月分别使用最近 3/5/10/20 个交易日；
-- 90 日标准差使用最近 90 个交易日的日涨跌幅，从首屏 240 条历史内计算，不需要额外请求；
-- `/api/funds` 行内的 `dailyGrowth` 只返回最近 30 个交易日，`monthlyGrowth` 返回最近 12 个自然月；更早日数据通过分页接口加载；
-- 近 3 月/6 月/1 年优先使用概况接口的官方区间涨幅，官方缺失时才用这 240 条历史净值估算；
-- 缓存中存储的是对应请求的完整历史响应；弹窗每加载一页就会多缓存一个 30 条的分页结果。
-
-手动点击“刷新数据”时：
-
-1. 前端调用 `GET /api/funds?refresh=1`；如果已有加载在进行，`state.loading` 会阻止重复刷新。
-2. 请求范围是**全部自选基金**，不是当前搜索过滤后可见的基金。
-3. 服务端对每只基金分别请求概况、持仓/券种、历史净值三个接口，并设置 `force=true` 跳过缓存读取。
-4. 成功后用新响应覆盖原缓存，并将对应条目的 5 分钟 TTL 重新计时。
-5. 失败时本次请求返回错误行或部分缺失数据，不写入新缓存。
+“强制刷新”则对全部基金跳过概况、持仓、历史净值和 AI 缓存，重新向上游取数。两个操作都只作用于全部自选基金，不是当前搜索过滤后的列表；如果已有加载在进行，`state.loading` 会阻止重复刷新。
 
 几个细节：
 
-- 刷新是“绕过缓存读取并覆盖”，不是先清空缓存；某个接口刷新失败时旧缓存条目仍然存在。如果旧条目的 TTL 尚未过期，后续普通请求仍可能读到旧值。
+- 刷新是“绕过缓存读取并覆盖”，不是先清空缓存；某个接口刷新失败时旧缓存条目仍然存在。
 - 如果相同上游请求正在执行，即使 `force=true` 也会复用该 in-flight 请求，不会重复发一次。
-- “刷新数据”不会刷新基金搜索缓存；搜索缓存 60 秒后自然过期，或再次搜索时重新请求。重仓股票行情则在每次打开持仓弹窗时强制请求；同一批代码若同时有请求正在进行，仍会复用 in-flight 请求。
-- 当前 11 只自选一次完整刷新最多产生约 `11 × 4 + 1 = 45` 个上游请求（`+1` 为一次批量新浪估值；AI 兜底只为缺少持仓摘要的基金请求）；基金并发数为 4，单只基金内部三个主接口并行，因此最多约 12 个主请求同时进行。
+- “检查更新”不会刷新基金搜索缓存；搜索缓存 60 秒后自然过期，或再次搜索时重新请求。重仓股票行情则在每次打开持仓弹窗时强制请求。
+- 12 只自选执行一次“检查更新”时，正常情况下约产生 12 个历史净值请求；只有净值日期变化的基金才会额外请求概况和持仓。“强制刷新”最多约产生 `12 × 4 + 1` 个上游请求（`+1` 为一次批量新浪估值）。
 - 缓存条目上限约 800 条，超过后先清理过期项，再按插入顺序删除旧条目。
+
+### 定时检查
+
+交易日会按上海时区在以下时间自动检查尚未更新到当天的基金：
+
+```text
+15:10, 16:30, 18:00, 19:30,
+20:00, 20:10, 20:20, 20:30, 20:40, 20:50,
+21:00, 21:10, 21:20, 21:30,
+21:45, 22:00, 22:15, 22:30,
+23:00, 23:30
+```
+
+每次只强制请求历史净值；日期变化后才刷新概况和持仓。基金一旦完成当天全量刷新，后续时间点会跳过。交易日通过 [timor 节假日年度接口](https://timor.tech/api/holiday/year/2026) 判断并缓存：法定节假日和周末补班日均不算交易日；外部接口失败时退回周一至周五判断，避免停止更新。
+
+页面在交易日 15:00 后每 2 分钟静默拉取一次最新缓存数据，因此后台检查完成后无需手动刷新即可看到新数据。交易时段（09:30–11:30、13:00–15:00）另外每约 1 分钟刷新一次非债基的新浪估值，不重新请求基金概况/持仓/历史净值。`AUTO_REFRESH=false` 可关闭服务端定时检查。
 
 ## 迁入的数据抓取层
 
@@ -180,7 +191,7 @@ node server.js
 实现要点：
 
 - 原项目的 `src/module/{jjxqy1_2,jjxqy2,fundMNHisNetList,fundSearch,myQQStock,mySinaFundValuation}.js` 及 `src/utils/index.js` 中 `baseData`、设备参数、`validmark` 固定请求头和 `jjxqy1_2` 的 `fields` 字段列表均按原值迁入；公共参数在前、业务参数在后的合并顺序保持一致。
-- 原实现使用 `axios.post(url, URLSearchParams)` 和 `axios(url, { params })`；本项目改用 Node 内置 `fetch` + `URLSearchParams` + `AbortSignal.timeout`，没有新增依赖，仍由 `server.js` 统一做 5 分钟内存缓存、in-flight 合并、并发限制和部分失败降级。
+- 原实现使用 `axios.post(url, URLSearchParams)` 和 `axios(url, { params })`；本项目改用 Node 内置 `fetch` + `URLSearchParams` + `AbortSignal.timeout`，没有新增依赖，仍由 `server.js` 统一做分层内存缓存、in-flight 合并、并发限制和部分失败降级。
 - `myQQStock` 返回 GBK 编码的腾讯行情文本，迁入后用 `TextDecoder('gbk')` 解码并解析 `changePct` 等字段；股票代码按原模块规则转为 `sh` / `sz` / `bj` / `hk` 前缀，支持一次批量查询。
 - `mySinaFundValuation` 一次请求把多个基金代码拼成 `fu_{code}` 列表批量查询；响应为 GB18030 文本，用 `TextDecoder('gbk')` 解码后按原模块的 `var hq_str_fu_{code}="..."` 字段格式解析，空行情行（如 `fu_021917=""`）会被跳过。
 - `createTiantianClient({ fetchImpl, timeoutMs })` 支持注入传输函数，便于离线单元测试；各公开方法只发送对应接口所需的请求，普通基金接口返回上游原始 JSON，股票行情与新浪估值返回解析后的数组，由 `lib/aggregate.js` 继续负责统计口径与缺失值处理。
@@ -192,12 +203,12 @@ node server.js
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /api/health` | 健康检查：`{ ok, dataSource: "tiantian-direct", upstream: ["jjxqy1_2", "jjxqy2", "fundMNHisNetList", "fundSearch", "myQQStock", "mySinaFundValuation", "fundInterpretationV2"], time }`，`upstream` 表示已内置的数据接口 |
-| `GET /api/funds?codes=025687,110022&refresh=1` | 获取并加工多只基金。`codes` 省略时使用当前自选；`refresh=1` 跳过本服务缓存。返回 `{ generatedAt, elapsedMs, codes, rows, sinaValuationError }`，每行字段见下；新浪估值会为全部 codes 批量请求并写入每行 `sinaValuation`（无数据为 `null`） |
+| `GET /api/health` | 健康检查：`{ ok, dataSource: "tiantian-direct", upstream: [...], autoRefresh: { enabled, timeZone, checkTimes, running, lastSlot, lastRunAt, lastChecked }, time }`，`upstream` 表示已内置的数据接口，`autoRefresh` 用于观察定时检查状态 |
+| `GET /api/funds?codes=025687,110022&refresh=1` | 获取并加工多只基金。`codes` 省略时使用当前自选；`check=1` 只强制刷新历史净值，净值日期变化时再刷新概况/持仓；`refresh=1` 跳过全部基金缓存。返回 `{ generatedAt, elapsedMs, codes, sinaValuationCodes, rows, meta, sinaValuationError }`，`meta` 包含 `mode / checked / navUpdated / fullyRefreshed / unchanged / errors`；`sinaValuationCodes` 为实际请求新浪估值的非债基代码，估值写入每行 `sinaValuation`（债基/无数据为 `null`） |
 | `GET /api/funds/:code/growth?page=2&pageSize=30` | 获取单只基金历史日涨跌幅分页，按日期从新到旧返回 `{ code, page, pageSize, totalCount, hasMore, rows }`，`rows` 为 `{ date, pct }`；`page` 默认 1，`pageSize` 默认 30、范围 1–100 |
 | `GET /api/search?q=易方达蓝筹` | 基金搜索联想，调用迁入的 `fundSearch`，最多返回 8 条 `{ code, name, type, company, inWatchlist }`；`q` 为空返回空数组 |
 | `GET /api/stocks?codes=688361,688200` | 批量获取腾讯股票行情，`codes` 为 5–6 位数字、逗号分隔，最多 50 只；每次请求强制刷新，返回 `{ generatedAt, codes, quotes }`，`quotes` 为 `{ code, name, current, changeAmt, changePct, time }` |
-| `GET /api/valuation?codes=025687,110022` | 批量获取新浪基金估值，`codes` 最多 100 只 6 位基金代码；返回 `{ generatedAt, codes, valuations, missing }`，`valuations` 每项为 `{ code, name, time, date, estVal, nav, accNav, changeAmt, changePct, deviation, direction }`，`missing` 为无 `fu_` 行情（不发估值）的代码 |
+| `GET /api/valuation?codes=025687,110022` | 批量获取新浪基金估值，`codes` 最多 400 只 6 位基金代码；返回 `{ generatedAt, codes, valuations, missing }`，`valuations` 每项为 `{ code, name, time, date, estVal, nav, accNav, changeAmt, changePct, deviation, direction }`，`missing` 为无 `fu_` 行情（不发估值）的代码 |
 | `GET /api/watchlist` | `{ codes, max }` |
 | `POST /api/watchlist` | 请求体 `{"code":"025687"}` 或 `{"codes":["025687","110022"]}`；返回 `{ codes, added, existing }`，已有代码不会重复，超上限或格式错误返回 400 |
 | `DELETE /api/watchlist/:code` | 移除自选，并同步删除该基金的购买记录、emoji 标记和备注；返回 `{ codes, removed, cleared }`，`cleared` 为三个布尔值。移除不存在的代码也返回 200，`removed` 为空数组，但会清理可能残留的关联数据 |
@@ -360,7 +371,7 @@ fund-dashboard/
 │  ├─ notes.test.js          # 基金备注校验与持久化结构单元测试
 │  └─ tiantian.test.js       # 数据抓取层单元测试（注入 fetch，完全离线）
 ├─ data/
-│  ├─ watchlist.json         # 运行时生成的自选列表（最多 100 只）
+│  ├─ watchlist.json         # 运行时生成的自选列表（最多 400 只）
 │  ├─ purchases.json         # 运行时生成的购买记录（每个基金最多 100 笔）
 │  ├─ marks.json             # 运行时生成的 emoji 标记
 │  └─ notes.json             # 运行时生成的基金备注
@@ -376,14 +387,15 @@ fund-dashboard/
 npm test
 ```
 
-使用 Node 内置测试运行器，共 **66 个用例**：
+使用 Node 内置测试运行器，共 **70 个用例**：
 
-- `test/aggregate.test.js`（34 个）：数字/缺失值清洗、基金三类划分、日期与自然月回退、历史日涨跌幅提取、3 日/5 日/10 日/20 日复利与净值兜底、近 90 个交易日样本标准差（窗口、样本不足、缺失值、货币基金）、自然月复利月涨跌幅、资产配置与券种分类提取、重仓股票与重仓债券提取及空值处理、持仓合计占净值比与 `BONDTYPE` 类型映射、卖出费档位与限购提取、特色数据与相关主题提取、AI 秒懂摘要取最新报告期、AI 基金解读兜底提取、`buildRow` 正常/货币基金/部分缺失/完全缺失等分支，以及近 1 周/近 1 月的交易日口径和历史不足处理。
+- `test/aggregate.test.js`（35 个）：数字/缺失值清洗、基金三类划分、日期与自然月回退、历史日涨跌幅提取、3 日/5 日/10 日/20 日复利与净值兜底、近 90 个交易日样本标准差（窗口、样本不足、缺失值、货币基金）、自然月复利月涨跌幅、净值日期只取历史净值最新日期、资产配置与券种分类提取、重仓股票与重仓债券提取及空值处理、持仓合计占净值比与 `BONDTYPE` 类型映射、卖出费档位与限购提取、特色数据与相关主题提取、AI 秒懂摘要取最新报告期、AI 基金解读兜底提取、`buildRow` 正常/货币基金/部分缺失/完全缺失等分支，以及近 1 周/近 1 月的交易日口径和历史不足处理。
 - `test/ranking.test.js`（5 个）：涨幅排名指标清单、按分类排名与总数、并列名次跳号、按两位小数比较、重复代码与缺失值处理、分类判定。
 - `test/purchases.test.js`（10 个）：购买时间格式/未来时间/去重排序校验、旧日期字段兼容、持有记录必须至少一条时间、损坏记录忽略、15:00 前后与周末确认日、赎回费档位边界解析、当前档位与下一档、逐笔与多笔汇总、免手续费天数、货币基金 0% 处理与费率颜色分档。
 - `test/marks.test.js`（2 个）：四个 emoji 标记的白名单、去重与固定顺序，损坏代码忽略、空标记清理和 `marks` 序列化结构。
 - `test/notes.test.js`（2 个）：备注首尾空白清理、内部换行保留、1000 字符上限、损坏代码/空备注忽略与 `notes` 序列化结构。
 - `test/tiantian.test.js`（13 个）：注入 fetch 的离线单测，校验六个迁入接口和 AI 基金解读兜底的 URL、方法、POST 表单/GET 查询串、公共 App 参数、`validmark` 请求头、业务参数透传、`jjxqy1_2` 固定字段、腾讯行情批量代码与 `changePct` 解析、新浪估值 `fu_` 批量解析，以及 HTTP 错误、非 JSON、读取失败、网络异常、超时和配置校验；不访问外网。
+- `test/holiday.test.js`（3 个）：交易日口径（普通工作日、周末、法定节假日、周末补班）、上海时区日期/时刻格式化、timor 年度响应转换与接口失败时的周一至周五兜底。
 
 本次迁移还做了真实上游对账：分别调用 TiantianFundApi 原模块和 `lib/tiantian.js`，抓包比对六个接口的 URL、方法、业务参数与关键请求头（`validmark`、`Content-Type`、腾讯行情 `Referer`），并将直连响应与本地 3000 端口响应逐字段比对，结果一致。新服务启动后 `/api/funds` 返回全部自选数据且各字段与迁移前一致，搜索联想可用；`/api/stocks` 批量返回 10 只重仓股票的最新价与 `changePct`；`/api/valuation` 批量返回 9 只自选基金的新浪估值，`025687` 的 `changePct` 为 `0.7174`、估值时间 `16:05:00`。
 

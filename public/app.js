@@ -42,6 +42,7 @@
     status: document.querySelector('.status'),
     statusText: document.getElementById('statusText'),
     refreshBtn: document.getElementById('refreshBtn'),
+    checkBtn: document.getElementById('checkBtn'),
     addForm: document.getElementById('addForm'),
     addInput: document.getElementById('addInput'),
     addBtn: document.getElementById('addBtn'),
@@ -377,6 +378,8 @@
     els.refreshBtn.disabled = busy;
     els.refreshBtn.classList.toggle('is-loading', busy);
     els.refreshBtn.setAttribute('aria-busy', String(busy));
+    els.checkBtn.disabled = busy;
+    els.checkBtn.setAttribute('aria-busy', String(busy));
     els.table.setAttribute('aria-busy', String(busy));
   }
 
@@ -3121,18 +3124,38 @@
   // 加载与刷新
   // ---------------------------------------------------------------------------
 
-  async function loadFunds({ refresh = false } = {}) {
+  async function loadFunds({ refresh = false, check = false, silent = false } = {}) {
     if (state.loading) return;
+    if (
+      silent &&
+      (document.visibilityState !== 'visible' ||
+        document.querySelector('dialog[open]') ||
+        !els.rowMenu.hidden ||
+        els.table.contains(document.activeElement) ||
+        !state.rows.length)
+    ) {
+      return;
+    }
     state.loading = true;
-    setLoadingUi(true);
-    setStatus(refresh ? '正在刷新基金数据…' : '正在加载基金数据…', 'loading');
-    if (!state.rows.length) {
+    if (!silent) {
+      setLoadingUi(true);
+      setStatus(
+        refresh
+          ? '正在强制刷新全部数据…'
+          : check
+            ? '正在检查净值更新…'
+            : '正在加载基金数据…',
+        'loading',
+      );
+    }
+    if (!state.rows.length && !silent) {
       els.tableSub.textContent = '正在加载基金数据…';
       renderSkeleton();
     }
 
     try {
-      const response = await fetch(`/api/funds${refresh ? '?refresh=1' : ''}`, {
+      const query = refresh ? '?refresh=1' : check ? '?check=1' : '';
+      const response = await fetch(`/api/funds${query}`, {
         headers: { Accept: 'application/json' },
         cache: 'no-store',
       });
@@ -3153,25 +3176,55 @@
       state.lastUpdated = data.generatedAt ? new Date(data.generatedAt) : new Date();
       renderTable();
       renderSummary();
-      setStatus(`已更新 ${formatStamp(state.lastUpdated)}`, 'ok');
-    } catch (err) {
-      if (!state.rows.length) {
-        els.tbody.replaceChildren(
-          makeStateRow(
-            '!',
-            '数据加载失败',
-            `${err.message || '网络错误'}。请确认看板服务正在运行并检查本机网络连接，然后重试。`,
-            { label: '重试', onClick: () => loadFunds() },
-          ),
-        );
-        els.tableSub.textContent = '数据加载失败';
+      if (silent) {
+        setStatus(`自动更新 ${formatStamp(state.lastUpdated)}`, 'ok');
+      } else if (check) {
+        const meta = data.meta || {};
+        const updated = Array.isArray(meta.navUpdated) ? meta.navUpdated.length : 0;
+        const checked = Number(meta.checked || state.rows.length);
+        if (updated) {
+          showMessage(
+            `已检查 ${checked} 只基金，${updated} 只净值有更新，已同步刷新。`,
+            'info',
+          );
+          setStatus(`检查完成，${updated} 只基金有更新`, 'ok');
+        } else {
+          showMessage(`已检查 ${checked} 只基金，暂无净值更新。`, 'info');
+          setStatus('检查完成，暂无净值更新', 'ok');
+        }
       } else {
-        showMessage(`刷新数据失败：${err.message || '网络错误'}`, 'error');
+        if (refresh) {
+          const checked = Number(data.meta?.checked || state.rows.length);
+          showMessage(`已强制刷新 ${checked} 只基金的全部上游数据。`, 'info');
+        }
+        setStatus(
+          `已${refresh ? '强制刷新' : '更新'} ${formatStamp(state.lastUpdated)}`,
+          'ok',
+        );
       }
-      setStatus('加载失败', 'error');
+    } catch (err) {
+      if (!silent) {
+        if (!state.rows.length) {
+          els.tbody.replaceChildren(
+            makeStateRow(
+              '!',
+              '数据加载失败',
+              `${err.message || '网络错误'}。请确认看板服务正在运行并检查本机网络连接，然后重试。`,
+              { label: '重试', onClick: () => loadFunds() },
+            ),
+          );
+          els.tableSub.textContent = '数据加载失败';
+        } else {
+          showMessage(
+            `${check ? '检查更新' : '刷新数据'}失败：${err.message || '网络错误'}`,
+            'error',
+          );
+        }
+      }
+      if (!silent) setStatus('加载失败', 'error');
     } finally {
       state.loading = false;
-      setLoadingUi(false);
+      if (!silent) setLoadingUi(false);
     }
   }
 
@@ -3368,6 +3421,7 @@
   // ---------------------------------------------------------------------------
 
   els.refreshBtn.addEventListener('click', () => loadFunds({ refresh: true }));
+  els.checkBtn.addEventListener('click', () => loadFunds({ check: true }));
 
   els.filterInput.addEventListener('input', () => applyFilter(els.filterInput.value));
 
@@ -3898,6 +3952,85 @@
     renderSuggestions();
     showMessage('找到匹配的基金，请在搜索下拉列表中选择要添加的基金。', 'info');
   });
+
+  function maybeAutoRefresh() {
+    const now = new Date();
+    const weekday = now.getDay();
+    if (weekday === 0 || weekday === 6) return;
+    if (now.getHours() < 15) return;
+    void loadFunds({ silent: true });
+  }
+
+  window.setInterval(maybeAutoRefresh, 2 * 60 * 1000);
+
+  function isTradingSession(now = new Date()) {
+    const weekday = now.getDay();
+    if (weekday === 0 || weekday === 6) return false;
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    return (
+      (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) ||
+      (minutes >= 13 * 60 && minutes <= 15 * 60)
+    );
+  }
+
+  let lastValuationRefreshAt = 0;
+  async function refreshSinaValuations() {
+    const codes = state.rows
+      .filter((row) => row.category !== 'bond' && row.available !== false)
+      .map((row) => row.code);
+    if (!codes.length) return;
+    const response = await fetch(
+      `/api/valuation?codes=${encodeURIComponent(codes.join(','))}`,
+      {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      },
+    );
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.error || `估值接口 HTTP ${response.status}`);
+    const byCode = new Map(
+      (Array.isArray(data?.valuations) ? data.valuations : []).map((item) => [
+        item.code,
+        item,
+      ]),
+    );
+    for (const row of state.rows) {
+      if (row.category === 'bond' || row.available === false) continue;
+      row.sinaValuation = byCode.get(row.code) || null;
+    }
+    if (state.sort.key === 'valuationChangePct') {
+      renderTable();
+    } else {
+      for (const row of state.rows) {
+        const tr = els.tbody.querySelector(`tr[data-fund-code="${row.code}"]`);
+        const oldCell = tr?.querySelector('td.col-valuation');
+        if (oldCell) oldCell.replaceWith(makeValuationCell(row));
+      }
+      renderSortStats();
+    }
+    renderSummary();
+  }
+
+  function maybeAutoRefreshValuations() {
+    if (
+      state.loading ||
+      !state.rows.length ||
+      document.visibilityState !== 'visible' ||
+      document.querySelector('dialog[open]') ||
+      !els.rowMenu.hidden ||
+      els.table.contains(document.activeElement) ||
+      !isTradingSession()
+    ) {
+      return;
+    }
+    if (Date.now() - lastValuationRefreshAt < 55 * 1000) return;
+    lastValuationRefreshAt = Date.now();
+    void refreshSinaValuations().catch(() => {
+      /* 静默更新失败时保留下一次轮询 */
+    });
+  }
+
+  window.setInterval(maybeAutoRefreshValuations, 30 * 1000);
 
   // 决定本地日期/时间的格式化；从这里启动
   loadFunds();
