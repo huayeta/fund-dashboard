@@ -63,6 +63,7 @@
     selectionBar: document.getElementById('selectionBar'),
     selectionSummary: document.getElementById('selectionSummary'),
     clearSelection: document.getElementById('clearSelection'),
+    batchDeleteBtn: document.getElementById('batchDeleteBtn'),
     selectAllBtn: document.getElementById('selectAllBtn'),
     growthDialog: document.getElementById('growthDialog'),
     growthDialogTitle: document.getElementById('growthDialogTitle'),
@@ -121,6 +122,12 @@
     removeDialogClose: document.getElementById('removeDialogClose'),
     removeCancel: document.getElementById('removeCancel'),
     removeConfirm: document.getElementById('removeConfirm'),
+    batchDeleteDialog: document.getElementById('batchDeleteDialog'),
+    batchDeleteTitle: document.getElementById('batchDeleteTitle'),
+    batchDeleteBody: document.getElementById('batchDeleteBody'),
+    batchDeleteDialogClose: document.getElementById('batchDeleteDialogClose'),
+    batchDeleteCancel: document.getElementById('batchDeleteCancel'),
+    batchDeleteConfirm: document.getElementById('batchDeleteConfirm'),
     aiDialog: document.getElementById('aiDialog'),
     aiDialogTitle: document.getElementById('aiDialogTitle'),
     aiDialogMeta: document.getElementById('aiDialogMeta'),
@@ -491,6 +498,12 @@
     const count = state.selectedCodes.size;
     els.selectionBar.hidden = count === 0;
     els.selectionSummary.textContent = count ? `已选 ${count} 只基金` : '';
+    els.batchDeleteBtn.textContent = count ? `批量删除 ${count}` : '批量删除';
+    els.batchDeleteBtn.disabled = count === 0;
+    els.batchDeleteBtn.setAttribute(
+      'aria-label',
+      count ? `批量删除已选的 ${count} 只基金` : '批量删除已选基金',
+    );
     const visibleRows = getFilteredRows();
     const allVisibleSelected =
       visibleRows.length > 0 &&
@@ -3182,6 +3195,7 @@
         const meta = data.meta || {};
         const updated = Array.isArray(meta.navUpdated) ? meta.navUpdated.length : 0;
         const checked = Number(meta.checked || state.rows.length);
+        const fromCache = Number(meta.fromCache || 0);
         if (updated) {
           showMessage(
             `已检查 ${checked} 只基金，${updated} 只净值有更新，已同步刷新。`,
@@ -3189,8 +3203,19 @@
           );
           setStatus(`检查完成，${updated} 只基金有更新`, 'ok');
         } else {
-          showMessage(`已检查 ${checked} 只基金，暂无净值更新。`, 'info');
-          setStatus('检查完成，暂无净值更新', 'ok');
+          showMessage(
+            fromCache === checked
+              ? `已检查 ${checked} 只基金，全部已是最新缓存，未重新请求上游。`
+              : `已检查 ${checked} 只基金，暂无净值更新（${Math.max(
+                  0,
+                  checked - fromCache,
+                )} 只检查了上游）。`,
+            'info',
+          );
+          setStatus(
+            fromCache === checked ? '全部已是最新缓存' : '检查完成，暂无净值更新',
+            'ok',
+          );
         }
       } else {
         if (refresh) {
@@ -3235,6 +3260,65 @@
     els.removeDialogTitle.textContent = `移除 ${row.name || code}？`;
     els.removeDialogBody.textContent = `确定从自选中移除“${row.name || code}”（${code}）吗？该基金的购买记录、emoji 标记和备注也会一并删除，且不可恢复。`;
     if (!els.removeDialog.open) els.removeDialog.showModal();
+  }
+
+  let batchDeleteBusy = false;
+
+  function showBatchDeleteDialog() {
+    const rows = selectedRows();
+    if (!rows.length) return;
+    const preview = rows
+      .slice(0, 4)
+      .map((row) => `“${row.name || row.code}”`)
+      .join('、');
+    const suffix = rows.length > 4 ? ` 等 ${rows.length} 只基金` : '';
+    els.batchDeleteTitle.textContent = `批量移除 ${rows.length} 只基金？`;
+    els.batchDeleteBody.textContent = `确定从自选中移除${preview}${suffix}吗？这些基金的购买记录、emoji 标记和备注也会一并删除，且不可恢复。`;
+    if (!els.batchDeleteDialog.open) els.batchDeleteDialog.showModal();
+  }
+
+  async function confirmBatchDelete() {
+    if (batchDeleteBusy) return;
+    const codes = [...state.selectedCodes];
+    if (!codes.length) {
+      els.batchDeleteDialog.close();
+      return;
+    }
+    batchDeleteBusy = true;
+    els.batchDeleteConfirm.disabled = true;
+    els.batchDeleteCancel.disabled = true;
+    els.batchDeleteDialogClose.disabled = true;
+    els.batchDeleteConfirm.textContent = '正在删除…';
+    try {
+      const response = await fetch('/api/watchlist/batch-remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ codes }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(data?.error || `批量删除失败（HTTP ${response.status}）`);
+      }
+      const removedCodes = Array.isArray(data?.removed) ? data.removed : [];
+      const removedSet = new Set(removedCodes);
+      state.rows = state.rows.filter((row) => !removedSet.has(row.code));
+      state.selectedCodes.clear();
+      els.batchDeleteDialog.close();
+      renderTable();
+      renderSummary();
+      showMessage(
+        `已批量移除 ${removedCodes.length} 只基金，并清理关联的购买记录、标记和备注。`,
+        'info',
+      );
+    } catch (err) {
+      showMessage(`批量删除失败：${err.message || '网络错误'}`, 'error');
+    } finally {
+      batchDeleteBusy = false;
+      els.batchDeleteConfirm.disabled = false;
+      els.batchDeleteCancel.disabled = false;
+      els.batchDeleteDialogClose.disabled = false;
+      els.batchDeleteConfirm.textContent = '确认删除';
+    }
   }
 
   async function removeCode(code, button) {
@@ -3778,6 +3862,10 @@
   els.removeDialog.addEventListener('close', () => {
     state.removeTarget = null;
   });
+  els.batchDeleteBtn.addEventListener('click', showBatchDeleteDialog);
+  els.batchDeleteDialogClose.addEventListener('click', () => els.batchDeleteDialog.close());
+  els.batchDeleteCancel.addEventListener('click', () => els.batchDeleteDialog.close());
+  els.batchDeleteConfirm.addEventListener('click', confirmBatchDelete);
   els.compareDialogClose.addEventListener('click', () => els.compareDialog.close());
   const handleCompareSortClick = (event) => {
     const button = event.target.closest('button[data-compare-sort-date]');
@@ -3838,6 +3926,7 @@
       els.noteDialog,
       els.aiDialog,
       els.removeDialog,
+      els.batchDeleteDialog,
       els.compareDialog,
       els.holdingsDialog,
       els.valuationDialog,
@@ -3957,7 +4046,8 @@
     const now = new Date();
     const weekday = now.getDay();
     if (weekday === 0 || weekday === 6) return;
-    if (now.getHours() < 15) return;
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    if (minutes < 15 * 60 || minutes > 23 * 60 + 30) return;
     void loadFunds({ silent: true });
   }
 

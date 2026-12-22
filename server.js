@@ -49,6 +49,7 @@ const AUTO_REFRESH = !['0', 'false', 'no', 'off'].includes(
   String(process.env.AUTO_REFRESH || 'true').toLowerCase(),
 );
 const DEFAULT_AUTO_CHECK_TIMES = [
+  '09:30',
   '15:10',
   '16:30',
   '18:00',
@@ -225,6 +226,16 @@ function latestHistoryDate(history) {
   return rows.length ? rows[rows.length - 1].date : null;
 }
 
+function navCheckWindowOpen(now = new Date()) {
+  const dateKey = holidayCalendar.dateKeyInTimeZone(now);
+  const weekday = new Date(`${dateKey}T12:00:00+08:00`).getUTCDay();
+  if (weekday < 1 || weekday > 5) return false;
+  const timeKey = holidayCalendar.timeKeyInTimeZone(now);
+  const [hour, minute] = timeKey.split(':').map(Number);
+  const minutes = hour * 60 + minute;
+  return minutes >= 15 * 60 + 10 && minutes <= 23 * 60 + 30;
+}
+
 async function mapLimit(items, limit, worker) {
   const results = new Array(items.length);
   let cursor = 0;
@@ -239,10 +250,33 @@ async function mapLimit(items, limit, worker) {
   return results;
 }
 
-async function fetchFundRow(code, mode = 'auto') {
+async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
   const forceAll = mode === 'force';
   const checkNow = mode === 'smart';
   const previous = fundStates.get(code) || null;
+  const now = new Date();
+  const today = holidayCalendar.dateKeyInTimeZone(now);
+  if (
+    mode !== 'force' &&
+    previous?.row &&
+    previous.fullRefreshNavDate &&
+    previous.fullRefreshNavDate === previous.observedNavDate &&
+    (previous.fullRefreshNavDate === today ||
+      (!navCheckWindowOpen(now) &&
+        (!expectedNavDate || previous.observedNavDate >= expectedNavDate)))
+  ) {
+    return {
+      row: { ...previous.row },
+      meta: {
+        code,
+        navDate: previous.observedNavDate,
+        navUpdated: false,
+        fullyRefreshed: false,
+        cached: true,
+        error: false,
+      },
+    };
+  }
   const warnings = [];
   const historyParams = {
     FCODE: code,
@@ -370,6 +404,7 @@ async function fetchFundRow(code, mode = 'auto') {
   const positionOk = settled[1].status === 'fulfilled';
   const fullyRefreshed =
     needsFullRefresh && historyFresh && overviewOk && positionOk;
+  const snapshotOk = historyFresh && overviewOk && positionOk;
   const navUpdated = Boolean(
     navDate && (!previous || navDate !== previous.observedNavDate),
   );
@@ -379,6 +414,7 @@ async function fetchFundRow(code, mode = 'auto') {
       fullRefreshNavDate: fullyRefreshed
         ? navDate
         : previous?.fullRefreshNavDate || null,
+      row: snapshotOk ? { ...row } : previous?.row || null,
     });
   } else if (previous) {
     fundStates.set(code, previous);
@@ -391,6 +427,7 @@ async function fetchFundRow(code, mode = 'auto') {
       navDate,
       navUpdated,
       fullyRefreshed,
+      cached: false,
       error: Boolean(historyError && !history),
     },
   };
@@ -416,6 +453,7 @@ async function runScheduledRefresh(now = new Date()) {
     (code) => fundStates.get(code)?.fullRefreshNavDate !== dateKey,
   );
   if (!codes.length) return;
+  const expectedNavDate = await holidayCalendar.expectedNavDate(now);
 
   schedulerRunning = true;
   schedulerLastRunAt = new Date().toISOString();
@@ -423,7 +461,7 @@ async function runScheduledRefresh(now = new Date()) {
   try {
     await mapLimit(codes, FUND_CONCURRENCY, async (code) => {
       try {
-        await fetchFundRow(code, 'smart');
+        await fetchFundRow(code, 'smart', expectedNavDate);
       } catch (err) {
         logError(`定时检查基金 ${code} 失败`, err);
       }
@@ -678,9 +716,10 @@ async function handleFunds(req, res, url) {
   }
 
   const startedAt = Date.now();
+  const expectedNavDate = await holidayCalendar.expectedNavDate(new Date());
   const results = await mapLimit(codes, FUND_CONCURRENCY, async (code) => {
     try {
-      return await fetchFundRow(code, mode);
+      return await fetchFundRow(code, mode, expectedNavDate);
     } catch (err) {
       logError(`加载基金 ${code} 失败`, err);
       return {
@@ -736,6 +775,8 @@ async function handleFunds(req, res, url) {
     errors: results
       .filter((result) => result.meta.error)
       .map((result) => result.meta.code),
+    fromCache: results.filter((result) => result.meta.cached).length,
+    expectedNavDate,
   };
   meta.unchanged = Math.max(0, meta.checked - meta.navUpdated.length);
 
@@ -988,6 +1029,53 @@ async function handleWatchlistRemove(req, res, code) {
   });
 }
 
+async function handleWatchlistBatchRemove(req, res) {
+  const body = await readJsonBody(req);
+  const incoming = Array.isArray(body.codes) ? body.codes : [];
+  const codes = [
+    ...new Set(incoming.map((value) => String(value ?? '').trim()).filter(Boolean)),
+  ];
+  if (!codes.length) throw new HttpError(400, '请提供要移除的基金代码');
+  if (codes.length > MAX_QUERY) {
+    throw new HttpError(400, `一次最多移除 ${MAX_QUERY} 只基金`);
+  }
+  for (const code of codes) {
+    if (!isFundCode(code)) {
+      throw new HttpError(400, `基金代码格式不正确：${code}（应为 6 位数字）`);
+    }
+  }
+
+  const removed = codes.filter((code) => watchlist.includes(code));
+  if (removed.length) {
+    watchlist = watchlist.filter((code) => !codes.includes(code));
+    await saveWatchlist();
+  }
+
+  const cleared = { purchases: [], marks: [], notes: [] };
+  for (const code of codes) {
+    if (purchases[code]) {
+      delete purchases[code];
+      cleared.purchases.push(code);
+    }
+    if (fundMarks[code]) {
+      delete fundMarks[code];
+      cleared.marks.push(code);
+    }
+    if (fundNotes[code]) {
+      delete fundNotes[code];
+      cleared.notes.push(code);
+    }
+    fundStates.delete(code);
+  }
+  const writes = [];
+  if (cleared.purchases.length) writes.push(savePurchases());
+  if (cleared.marks.length) writes.push(saveMarks());
+  if (cleared.notes.length) writes.push(saveNotes());
+  if (writes.length) await Promise.all(writes);
+
+  sendJson(res, 200, { codes: watchlist, removed, cleared });
+}
+
 async function handleApi(req, res, url, pathname) {
   if (pathname === '/api/health') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
@@ -1091,6 +1179,11 @@ async function handleApi(req, res, url, pathname) {
     }
     if (req.method === 'POST') return handleWatchlistAdd(req, res);
     throw new HttpError(405, '不支持的请求方法');
+  }
+
+  if (pathname === '/api/watchlist/batch-remove') {
+    if (req.method !== 'POST') throw new HttpError(405, '不支持的请求方法');
+    return handleWatchlistBatchRemove(req, res);
   }
 
   const match = /^\/api\/watchlist\/([^/]+)$/.exec(pathname);

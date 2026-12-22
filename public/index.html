@@ -276,6 +276,9 @@
         <div class="selection-bar" id="selectionBar" hidden>
           <span class="selection-summary" id="selectionSummary" role="status" aria-live="polite"></span>
           <span class="selection-hint">点击行可多选，右键可对比日涨幅/月涨幅</span>
+          <button type="button" class="selection-clear selection-batch-delete" id="batchDeleteBtn">
+            批量删除
+          </button>
           <button type="button" class="selection-clear" id="clearSelection">清除选择</button>
         </div>
 
@@ -807,6 +810,41 @@
             取消
           </button>
           <button type="button" class="btn btn-danger" id="removeConfirm">确认移除</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog remove-dialog"
+      id="batchDeleteDialog"
+      aria-labelledby="batchDeleteTitle"
+      aria-describedby="batchDeleteBody"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">批量移除</p>
+            <h1 id="batchDeleteTitle">确认批量移除基金？</h1>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="batchDeleteDialogClose"
+            aria-label="关闭批量移除确认"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+        <p class="remove-dialog-body" id="batchDeleteBody"></p>
+        <div class="remove-dialog-actions">
+          <button type="button" class="btn remove-cancel" id="batchDeleteCancel" autofocus>
+            取消
+          </button>
+          <button type="button" class="btn btn-danger" id="batchDeleteConfirm">
+            确认删除
+          </button>
         </div>
       </div>
     </dialog>
