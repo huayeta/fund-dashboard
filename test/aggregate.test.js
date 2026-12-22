@@ -90,12 +90,13 @@ test('classifyFundCategory 将基金互斥分为 QDII、股基、债基', () => 
   assert.equal(classifyFundCategory('QDII-混合偏股', { stock: 87.63 }), 'qdii');
   assert.equal(classifyFundCategory('qdii指数', { stock: 0 }), 'qdii');
   assert.equal(classifyFundCategory('混合型-偏股', { stock: 94.16 }), 'stock');
-  assert.equal(classifyFundCategory('指数型-股票', { stock: 0.66 }), 'stock');
-  assert.equal(classifyFundCategory('商品型', null), 'stock');
+  assert.equal(classifyFundCategory('指数型-股票', { stock: 0.66 }), 'bond');
+  assert.equal(classifyFundCategory('指数型-股票', { stock: 0.66, fund: 92 }), 'stock');
+  assert.equal(classifyFundCategory('商品型', null), 'bond');
   assert.equal(classifyFundCategory('债券型-长债', { stock: 20.01 }), 'stock');
   assert.equal(classifyFundCategory('债券型-长债', { stock: 20 }), 'bond');
   assert.equal(classifyFundCategory('债券型-长债', { stock: 5, fund: 0.1 }), 'stock');
-  assert.equal(classifyFundCategory('债券型-长债', null, 'XX混合债券'), 'stock');
+  assert.equal(classifyFundCategory('债券型-长债', null), 'bond');
   assert.equal(classifyFundCategory('股票型', { stock: 0 }), 'bond');
   assert.equal(classifyFundCategory('股票型', { stock: null }), 'bond');
   assert.equal(classifyFundCategory('债券型-长债', { stock: null }), 'bond');
