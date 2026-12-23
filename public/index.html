@@ -594,7 +594,7 @@
       <div class="growth-dialog-inner">
         <header class="growth-dialog-head">
           <div>
-            <p class="growth-dialog-kicker">日涨幅详情</p>
+            <p class="growth-dialog-kicker">涨幅详情</p>
             <h1 id="growthDialogTitle">基金名称</h1>
             <p class="growth-dialog-meta" id="growthDialogMeta"></p>
           </div>
@@ -602,7 +602,7 @@
             type="button"
             class="growth-dialog-close"
             id="growthDialogClose"
-            aria-label="关闭日涨幅详情"
+            aria-label="关闭涨幅详情"
             title="关闭"
           >
             ×
@@ -611,9 +611,40 @@
 
         <div class="growth-summary" id="growthDialogSummary"></div>
 
-        <section class="growth-table-section" id="growthTableSection" aria-labelledby="growthTableTitle">
+        <div class="growth-tabs" id="growthTabs" role="tablist" aria-label="涨幅周期">
+          <button
+            type="button"
+            class="growth-tab"
+            id="growthTabDaily"
+            role="tab"
+            aria-selected="true"
+            aria-controls="growthTableSection"
+            tabindex="0"
+          >
+            日涨幅
+          </button>
+          <button
+            type="button"
+            class="growth-tab"
+            id="growthTabMonthly"
+            role="tab"
+            aria-selected="false"
+            aria-controls="growthMonthlySection"
+            tabindex="-1"
+          >
+            月涨幅
+          </button>
+        </div>
+
+        <section
+          class="growth-table-section"
+          id="growthTableSection"
+          role="tabpanel"
+          aria-labelledby="growthTabDaily"
+          tabindex="0"
+        >
           <div class="growth-table-head">
-            <h3 id="growthTableTitle">每日涨跌幅</h3>
+            <h2 id="growthTableTitle">每日涨跌幅</h2>
             <p class="growth-table-hint">按净值日期从新到旧排列</p>
           </div>
           <div class="growth-table-wrap">
@@ -633,6 +664,32 @@
               <p class="growth-load-message" id="growthLoadMessage" role="status" aria-live="polite" hidden></p>
             </div>
             <button type="button" class="btn growth-load-more" id="growthLoadMore">加载更多</button>
+          </div>
+        </section>
+
+        <section
+          class="growth-table-section"
+          id="growthMonthlySection"
+          role="tabpanel"
+          aria-labelledby="growthTabMonthly"
+          tabindex="0"
+          hidden
+        >
+          <div class="growth-table-head">
+            <h2 id="growthMonthlyTitle">月度涨跌幅</h2>
+            <p class="growth-table-hint">按自然月复利，最近 12 个月</p>
+          </div>
+          <div class="growth-table-wrap">
+            <table class="growth-table">
+              <caption class="visually-hidden">基金月度涨跌幅</caption>
+              <thead>
+                <tr>
+                  <th scope="col">月份</th>
+                  <th scope="col" class="growth-pct-col">月涨跌幅</th>
+                </tr>
+              </thead>
+              <tbody id="growthMonthlyBody"></tbody>
+            </table>
           </div>
         </section>
 

@@ -69,10 +69,15 @@
     growthDialogTitle: document.getElementById('growthDialogTitle'),
     growthDialogMeta: document.getElementById('growthDialogMeta'),
     growthDialogSummary: document.getElementById('growthDialogSummary'),
+    growthTabs: document.getElementById('growthTabs'),
+    growthTabDaily: document.getElementById('growthTabDaily'),
+    growthTabMonthly: document.getElementById('growthTabMonthly'),
     growthDialogClose: document.getElementById('growthDialogClose'),
     growthTableSection: document.getElementById('growthTableSection'),
+    growthMonthlySection: document.getElementById('growthMonthlySection'),
     growthTableTitle: document.getElementById('growthTableTitle'),
     growthTableBody: document.getElementById('growthTableBody'),
+    growthMonthlyBody: document.getElementById('growthMonthlyBody'),
     growthCount: document.getElementById('growthCount'),
     growthLoadMore: document.getElementById('growthLoadMore'),
     growthLoadMessage: document.getElementById('growthLoadMessage'),
@@ -1091,6 +1096,9 @@
     const lots = [...view.lots].sort((a, b) => String(b.at).localeCompare(String(a.at)));
     for (const lot of lots) {
       const item = el('span', 'purchase-record');
+      if (lot.current && lot.current.rate > 0) {
+        item.classList.add('is-fee-charged');
+      }
       const date = el('time', 'purchase-record-date', formatPurchaseFull(lot.at));
       date.dateTime = lot.at;
       date.title = formatPurchaseFull(lot.at);
@@ -1740,6 +1748,55 @@
       el('span', `pct ${trend(point.pct)}`, formatPercent(point.pct)),
     );
     return tr;
+  }
+
+  function makeMonthlyGrowthRow(point) {
+    const tr = el('tr');
+    const pct = el(
+      'td',
+      'growth-pct',
+    );
+    pct.append(el('span', `pct ${trend(point.pct)}`, formatPercent(point.pct)));
+    tr.append(
+      el('td', 'growth-date', point.month),
+      pct,
+    );
+    return tr;
+  }
+
+  function renderMonthlyGrowthTable(row) {
+    const points = (Array.isArray(row.monthlyGrowth) ? row.monthlyGrowth : [])
+      .slice()
+      .sort((a, b) => String(b.month).localeCompare(String(a.month)));
+    if (!points.length) {
+      const tr = el('tr');
+      const td = el('td', 'na', '暂无月度涨跌幅');
+      td.colSpan = 2;
+      tr.append(td);
+      els.growthMonthlyBody.replaceChildren(tr);
+      return;
+    }
+    els.growthMonthlyBody.replaceChildren(
+      ...points.map((point) => makeMonthlyGrowthRow(point)),
+    );
+  }
+
+  function setGrowthTab(tab, { focus = false } = {}) {
+    const target = tab === 'daily' && !els.growthTabDaily.disabled ? 'daily' : 'monthly';
+    const dailyActive = target === 'daily';
+    for (const [button, active] of [
+      [els.growthTabDaily, dailyActive],
+      [els.growthTabMonthly, !dailyActive],
+    ]) {
+      button.setAttribute('aria-selected', String(active));
+      button.setAttribute('tabindex', active ? '0' : '-1');
+      button.classList.toggle('is-active', active);
+    }
+    els.growthTableSection.hidden = !dailyActive;
+    els.growthMonthlySection.hidden = dailyActive;
+    if (focus) {
+      (dailyActive ? els.growthTabDaily : els.growthTabMonthly).focus();
+    }
   }
 
   function updateGrowthMoreUi() {
@@ -3132,28 +3189,35 @@
       .filter(Boolean)
       .join(' · ');
     renderGrowthSummary(row);
+    renderMonthlyGrowthTable(row);
     hideGrowthLoadMessage();
+    els.growthTabDaily.disabled = Boolean(row.isMoneyFund);
+    els.growthTabMonthly.disabled = false;
 
     if (row.isMoneyFund) {
-      els.growthTableSection.hidden = true;
       els.growthDialogNote.textContent =
-        '货币基金通常以万份收益和七日年化收益率展示，不适用普通基金的日涨跌幅口径。';
+        '货币基金通常以万份收益和七日年化收益率展示，不适用普通基金的日涨跌幅口径；月涨幅仍按历史净值数据展示。';
+      els.growthTableBody.replaceChildren();
+      els.growthTableTitle.textContent = '每日涨跌幅';
+      els.growthCount.textContent = '货币基金不适用日涨跌幅口径';
+      els.growthLoadMore.hidden = true;
     } else {
-      els.growthTableSection.hidden = false;
       els.growthTableTitle.textContent = '每日涨跌幅';
       if (rows.length) {
         renderGrowthTable();
         els.growthDialogNote.textContent =
-          '表格逐日列出最近的历史净值日涨跌幅，点击底部“加载更多”可继续拉取更早的交易日；最近 30 个交易日来自当前行情数据，更早的数据按页向上游请求。历史业绩不代表未来表现。';
+          '日涨幅表逐日列出历史净值涨跌幅，点击“加载更多”可拉取更早交易日；月涨幅表按自然月将日涨跌幅复利，展示最近 12 个月。历史业绩不代表未来表现。';
       } else {
         els.growthTableBody.replaceChildren();
         els.growthTableTitle.textContent = '每日涨跌幅';
         els.growthCount.textContent = '暂无历史日涨跌幅数据';
         els.growthLoadMore.hidden = true;
-        els.growthDialogNote.textContent = '没有可用的历史净值日涨跌幅数据。';
+        els.growthDialogNote.textContent =
+          '没有可用的历史净值日涨跌幅数据；月涨幅表按已有历史净值展示。';
       }
     }
 
+    setGrowthTab(row.isMoneyFund ? 'monthly' : 'daily');
     if (!els.growthDialog.open) els.growthDialog.showModal();
   }
 
@@ -3213,12 +3277,17 @@
       state.lastUpdated = data.generatedAt ? new Date(data.generatedAt) : new Date();
       renderTable();
       renderSummary();
+      const meta = data.meta || {};
+      const checked = Number(meta.checked || state.rows.length);
+      const finalized =
+        checked > 0 &&
+        (Number(meta.fromCache || 0) >= checked ||
+          (Array.isArray(meta.fullyRefreshed) && meta.fullyRefreshed.length >= checked));
+      scheduleNavAutoRefresh({ finalized });
       if (silent) {
         setStatus(`自动更新 ${formatStamp(state.lastUpdated)}`, 'ok');
       } else if (check) {
-        const meta = data.meta || {};
         const updated = Array.isArray(meta.navUpdated) ? meta.navUpdated.length : 0;
-        const checked = Number(meta.checked || state.rows.length);
         const fromCache = Number(meta.fromCache || 0);
         if (updated) {
           showMessage(
@@ -3243,7 +3312,6 @@
         }
       } else {
         if (refresh) {
-          const checked = Number(data.meta?.checked || state.rows.length);
           showMessage(`已强制刷新 ${checked} 只基金的全部上游数据。`, 'info');
         }
         setStatus(
@@ -3270,6 +3338,7 @@
           );
         }
       }
+      scheduleNavAutoRefresh({ finalized: false });
       if (!silent) setStatus('加载失败', 'error');
     } finally {
       state.loading = false;
@@ -3830,6 +3899,28 @@
   );
 
   els.growthDialogClose.addEventListener('click', () => els.growthDialog.close());
+  els.growthTabs.addEventListener('click', (event) => {
+    const tab = event.target.closest('button[role="tab"]');
+    if (!tab || tab.disabled) return;
+    setGrowthTab(tab === els.growthTabMonthly ? 'monthly' : 'daily');
+  });
+  els.growthTabs.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [els.growthTabDaily, els.growthTabMonthly].filter(
+      (tab) => !tab.disabled,
+    );
+    if (!tabs.length) return;
+    event.preventDefault();
+    const currentIndex = tabs.indexOf(document.activeElement);
+    let nextIndex = currentIndex;
+    if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = tabs.length - 1;
+    else if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    else nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    setGrowthTab(tabs[nextIndex] === els.growthTabMonthly ? 'monthly' : 'daily', {
+      focus: true,
+    });
+  });
   els.growthLoadMore.addEventListener('click', loadMoreGrowth);
 
   els.tradeDialogClose.addEventListener('click', () => els.tradeDialog.close());
@@ -4066,16 +4157,59 @@
     showMessage('找到匹配的基金，请在搜索下拉列表中选择要添加的基金。', 'info');
   });
 
-  function maybeAutoRefresh() {
-    const now = new Date();
+  let navAutoTimer = null;
+  let navFinalized = false;
+  let navFinalizedDate = null;
+
+  function inNavAutoWindow(now = new Date()) {
     const weekday = now.getDay();
-    if (weekday === 0 || weekday === 6) return;
+    if (weekday === 0 || weekday === 6) return false;
     const minutes = now.getHours() * 60 + now.getMinutes();
-    if (minutes < 19 * 60 + 30 || minutes > 23 * 60 + 30) return;
-    void loadFunds({ silent: true });
+    return minutes >= 19 * 60 + 30 && minutes <= 23 * 60 + 30;
   }
 
-  window.setInterval(maybeAutoRefresh, 2 * 60 * 1000);
+  function delayUntilNextNavWindow(now = new Date()) {
+    const target = new Date(now);
+    target.setHours(19, 30, 0, 0);
+    if (now.getTime() >= target.getTime()) target.setDate(target.getDate() + 1);
+    while (target.getDay() === 0 || target.getDay() === 6) {
+      target.setDate(target.getDate() + 1);
+    }
+    return target.getTime() - now.getTime();
+  }
+
+  function scheduleNavAutoRefresh({ finalized = false } = {}) {
+    const now = new Date();
+    const inWindow = inNavAutoWindow(now);
+    navFinalized = Boolean(finalized && inWindow);
+    navFinalizedDate = navFinalized ? localDateKey(now) : null;
+    window.clearTimeout(navAutoTimer);
+    const delay = navFinalized
+      ? delayUntilNextNavWindow(now)
+      : inWindow
+        ? 2 * 60 * 1000
+        : delayUntilNextNavWindow(now);
+    navAutoTimer = window.setTimeout(maybeAutoRefresh, Math.max(1000, delay));
+  }
+
+  function maybeAutoRefresh() {
+    if (navFinalized && navFinalizedDate !== localDateKey(new Date())) {
+      navFinalized = false;
+      navFinalizedDate = null;
+    }
+    if (
+      !navFinalized &&
+      document.visibilityState === 'visible' &&
+      !document.querySelector('dialog[open]') &&
+      els.rowMenu.hidden &&
+      !els.table.contains(document.activeElement) &&
+      inNavAutoWindow()
+    ) {
+      void loadFunds({ silent: true });
+      return;
+    }
+    scheduleNavAutoRefresh({ finalized: navFinalized });
+  }
 
   function isTradingSession(now = new Date()) {
     const weekday = now.getDay();

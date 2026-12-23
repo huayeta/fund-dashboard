@@ -1606,7 +1606,6 @@ td.col-valuation {
   background: var(--accent-soft);
   color: var(--accent-strong);
   font-size: 0.66rem;
-  font-weight: 700;
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -2100,6 +2099,22 @@ tbody td.col-owned {
 .purchase-record:first-child {
   padding-block-start: 0;
   border-block-start: 0;
+}
+
+.purchase-record.is-fee-charged {
+  padding: 4px 5px;
+  border-radius: 5px;
+  background: antiquewhite;
+  color: #4a3728;
+}
+
+.purchase-record.is-fee-charged .purchase-record-date {
+  color: #2f241a;
+}
+
+.purchase-record.is-fee-charged .purchase-record-tier,
+.purchase-record.is-fee-charged .purchase-record-sell {
+  color: #5a4635;
 }
 
 .purchase-record-date {
@@ -3606,8 +3621,50 @@ tbody td.col-owned {
   font-weight: 650;
 }
 
+.growth-tabs {
+  display: inline-flex;
+  gap: 2px;
+  margin-block: 12px 14px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.growth-tab {
+  min-block-size: 32px;
+  padding: 3px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.growth-tab.is-active {
+  background: var(--surface);
+  color: var(--accent-strong);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.growth-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.growth-tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .growth-table-section[hidden] {
   display: none;
+}
+
+.growth-table-section + .growth-table-section {
+  margin-block-start: 16px;
 }
 
 .growth-table-head {
@@ -3619,7 +3676,7 @@ tbody td.col-owned {
   margin-block-end: 8px;
 }
 
-.growth-table-head h3 {
+.growth-table-head h2 {
   font-size: 0.84rem;
   font-weight: 700;
 }
