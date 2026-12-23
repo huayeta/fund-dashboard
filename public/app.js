@@ -6,6 +6,8 @@
     sort: { key: null, direction: 1 },
     filter: '',
     category: 'all',
+    stockTheme: '',
+    primaryThemeFilter: '',
     ownedOnly: false,
     markFilter: new Set(),
     themeFilter: new Set(),
@@ -53,6 +55,10 @@
     filterInput: document.getElementById('fundFilter'),
     clearFilter: document.getElementById('clearFilter'),
     categoryFilters: document.getElementById('categoryFilters'),
+    stockThemeBar: document.getElementById('stockThemeBar'),
+    stockThemeSelect: document.getElementById('stockThemeSelect'),
+    primaryThemeBar: document.getElementById('primaryThemeBar'),
+    primaryThemeFilters: document.getElementById('primaryThemeFilters'),
     ownedFilter: document.getElementById('ownedFilter'),
     ownedCount: document.getElementById('ownedCount'),
     markFilters: document.getElementById('markFilters'),
@@ -173,6 +179,39 @@
     { key: 'shield', emoji: '🛡️', name: '盾牌' },
     { key: 'lift', emoji: '🏋🏿', name: '举重' },
     { key: 'money', emoji: '💸', name: '金钱' },
+  ]);
+  const STOCK_THEME_DEFS = Object.freeze([
+    { id: '1', label: 'CPO通信', aliases: ['CPO', 'CPO通信', '光模块', '光通信', 'F5G', '通信设备', '通信', '5G', 'TMT', 'PCB'] },
+    { id: '2', label: '半导体', aliases: ['半导体', '第三代半导体', '光刻胶', '存储芯片', '芯片', '电子'] },
+    { id: '3', label: '机器人', aliases: ['机器人', '人形机器人', '高端制造', '高端装备', '工业4.0', '工业互联'] },
+    { id: '4', label: '算力', aliases: ['算力', '算力租赁', '东数西算', '数据要素', '云计算', '科技'] },
+    { id: '5', label: '电池', aliases: ['电池', '锂电池', '固态电池', '储能', '新能源车', '汽车热管理'] },
+    { id: '6', label: '创新药', aliases: ['创新药', '化学制药', 'CRO', '精准医疗', '医药生物', '医疗服务'] },
+    { id: '7', label: '军工', aliases: ['军工', '商业航天'] },
+    { id: '8', label: '低空经济', aliases: ['低空经济', '无人驾驶'] },
+    { id: '9', label: '永磁稀土', aliases: ['永磁稀土', '稀土永磁', '稀土', '资源'] },
+    { id: '10', label: '存储芯片', aliases: ['存储芯片'] },
+    { id: '11', label: '锂矿', aliases: ['锂矿'] },
+    { id: '12', label: 'MLCC', aliases: ['MLCC', '元件'] },
+    { id: '13', label: '游戏', aliases: ['游戏', '传媒', '元宇宙'] },
+    { id: '14', label: '北证50', aliases: ['北证50'], nameAliases: ['北证50', '北证'] },
+    { id: '15', label: '科创芯片', aliases: ['科创芯片'], nameAliases: ['科创芯片'] },
+    { id: '16', label: '人工智能', aliases: ['人工智能', 'AI应用', 'AI手机', 'AI眼镜', '科技'] },
+    { id: '17', label: '有色金属', aliases: ['有色金属', '工业金属', '资源', '大宗商品'] },
+    { id: '18', label: '电网设备', aliases: ['电网设备', '电力设备', '电力', '公用事业'] },
+    { id: '19', label: '保险', aliases: ['保险', '金融', '非银金融'] },
+    { id: '20', label: '银行', aliases: ['银行', '金融'] },
+    { id: '21', label: '微盘股', aliases: ['微盘股'] },
+    { id: '22', label: '新能源', aliases: ['新能源', '光伏设备', '碳中和', '绿色电力', '储能', '电力'] },
+    { id: '24', label: '东数西算', aliases: ['东数西算'] },
+    { id: '25', label: '恒生科技', aliases: ['恒生科技'], nameAliases: ['恒生科技'] },
+    { id: '26', label: '科创50', aliases: ['科创50'], nameAliases: ['科创50'] },
+    { id: '27', label: '消费电子', aliases: ['消费电子', '智能穿戴', '智能家居', '元件', 'PCB', 'LED', '华为', '电子'] },
+    { id: '28', label: '精选小盘股', aliases: ['精选小盘股'], nameAliases: ['小盘'] },
+    { id: '29', label: '脑机接口', aliases: ['脑机接口'] },
+    { id: '30', label: '基础化工', aliases: ['基础化工', '材料'] },
+    { id: '31', label: '可控核聚变', aliases: ['可控核聚变'] },
+    { id: '32', label: '算力租赁', aliases: ['算力租赁'] },
   ]);
 
   function el(tag, className, text) {
@@ -463,6 +502,45 @@
     return isNum(stock) && stock > 0 ? 'stock' : 'bond';
   }
 
+  function stockThemeId(row) {
+    const fundName = String(row.name || '');
+    for (const theme of STOCK_THEME_DEFS) {
+      if ((theme.nameAliases || []).some((alias) => fundName.includes(alias))) {
+        return theme.id;
+      }
+    }
+    const primary = String(row.primaryTheme || '').trim();
+    if (!primary) return null;
+    const matched = STOCK_THEME_DEFS.find(
+      (theme) => theme.label === primary || theme.aliases.includes(primary),
+    );
+    return matched?.id || null;
+  }
+
+  function stockThemeMatches(row, id) {
+    if (!id) return true;
+    const matched = stockThemeId(row);
+    return id === 'other' ? !matched : matched === id;
+  }
+
+  function stockThemeLabel(id) {
+    if (id === 'other') return '其他股基';
+    return STOCK_THEME_DEFS.find((theme) => theme.id === id)?.label || '';
+  }
+
+  const PRIMARY_THEME_NONE = '__none__';
+
+  function primaryThemeOf(row) {
+    return String(row.primaryTheme || '').trim();
+  }
+
+  function primaryThemeFilterLabel() {
+    if (!state.primaryThemeFilter) return '';
+    return state.primaryThemeFilter === PRIMARY_THEME_NONE
+      ? '无最相关主题'
+      : `最相关主题「${state.primaryThemeFilter}」`;
+  }
+
   function getCategoryFilteredRows() {
     const rows = getKeywordFilteredRows();
     if (state.category === 'all') return rows;
@@ -480,6 +558,17 @@
     let filtered = rows;
     if (state.ownedOnly) {
       filtered = filtered.filter(isOwnedRow);
+    }
+    if (state.stockTheme) {
+      filtered = filtered.filter((row) => stockThemeMatches(row, state.stockTheme));
+    }
+    if (state.primaryThemeFilter) {
+      filtered = filtered.filter((row) => {
+        const theme = primaryThemeOf(row);
+        return state.primaryThemeFilter === PRIMARY_THEME_NONE
+          ? !theme
+          : theme === state.primaryThemeFilter;
+      });
     }
     if (state.markFilter.size) {
       filtered = filtered.filter((row) =>
@@ -502,6 +591,8 @@
     return (
       Boolean(filterTokens().length) ||
       state.category !== 'all' ||
+      Boolean(state.stockTheme) ||
+      Boolean(state.primaryThemeFilter) ||
       state.ownedOnly ||
       state.markFilter.size > 0 ||
       state.themeFilter.size > 0
@@ -680,6 +771,10 @@
     const total = state.rows.length;
     const query = state.filter.trim();
     const categoryLabel = state.category === 'all' ? '' : CATEGORY_LABELS[state.category];
+    const stockThemeLabelText = state.stockTheme
+      ? `股基主题「${stockThemeLabel(state.stockTheme)}」`
+      : '';
+    const primaryThemeLabelText = primaryThemeFilterLabel();
     const activeFilters = hasActiveFilters();
     if (!total) {
       els.tableSub.textContent = '暂无自选基金';
@@ -688,6 +783,8 @@
     if (!rows.length) {
       const conditions = [
         categoryLabel ? `${categoryLabel}分类` : '',
+        stockThemeLabelText,
+        primaryThemeLabelText,
         state.ownedOnly ? '只看持有' : '',
         query ? `搜索“${query}”` : '',
       ].filter(Boolean);
@@ -698,6 +795,8 @@
     }
     const scope = [
       categoryLabel,
+      stockThemeLabelText,
+      primaryThemeLabelText,
       state.ownedOnly ? '只看持有' : '',
       query ? `搜索“${query}”` : '',
     ]
@@ -1187,15 +1286,30 @@
     return td;
   }
 
-  function makeThemeChips(themes, className = 'fund-themes', { interactive = true } = {}) {
+  function makeThemeChips(
+    themes,
+    className = 'fund-themes',
+    { interactive = true, primaryTheme = null } = {},
+  ) {
     const wrap = el('div', className);
     wrap.setAttribute('role', 'group');
     wrap.setAttribute('aria-label', '相关主题');
-    for (const theme of themes) {
-      const name =
-        typeof theme === 'string' ? theme : String(theme?.name || '').trim();
+    const names = themes
+      .map((theme) => (typeof theme === 'string' ? theme : String(theme?.name || '').trim()))
+      .filter((name, index, all) => name && all.indexOf(name) === index);
+    const ordered = names;
+    const primary = String(primaryTheme || '').trim();
+    const allNames = primary
+      ? [primary, ...ordered.filter((name) => name !== primary)]
+      : ordered;
+    for (const name of allNames) {
       if (!name) continue;
-      const chip = el(interactive ? 'button' : 'span', 'fund-theme', name);
+      const isPrimary = Boolean(primary) && name === primary;
+      const chip = el(
+        interactive ? 'button' : 'span',
+        `fund-theme${isPrimary ? ' is-primary' : ''}`,
+        name,
+      );
       if (interactive) {
         chip.type = 'button';
         chip.dataset.themeName = name;
@@ -1204,9 +1318,13 @@
         chip.classList.toggle('is-active', active);
         chip.setAttribute(
           'aria-label',
-          `${active ? '取消' : '筛选'}主题：${name}`,
+          `${active ? '取消' : '筛选'}主题：${name}${isPrimary ? '（最相关）' : ''}`,
         );
-        chip.title = active ? `取消“${name}”主题筛选` : `筛选包含“${name}”的基金`;
+        chip.title = isPrimary
+          ? `最相关主题：${name}`
+          : active
+            ? `取消“${name}”主题筛选`
+            : `筛选包含“${name}”的基金`;
       } else {
         chip.classList.add('is-static');
       }
@@ -1328,9 +1446,12 @@
     const noteButton = makeNoteButton(row);
     if (noteButton) nameTd.append(noteButton);
     const themes = Array.isArray(row.relatedThemes) ? row.relatedThemes : [];
-    if (themes.length || row.aiSummary?.text) {
+    const primaryTheme = typeof row.primaryTheme === 'string' ? row.primaryTheme : null;
+    if (themes.length || primaryTheme || row.aiSummary?.text) {
       const extras = el('div', 'fund-extras');
-      if (themes.length) extras.append(makeThemeChips(themes));
+      if (themes.length || primaryTheme) {
+        extras.append(makeThemeChips(themes, 'fund-themes', { primaryTheme }));
+      }
       if (row.aiSummary?.text) {
         const aiBtn = el('button', 'ai-chip', 'AI 秒懂');
         aiBtn.type = 'button';
@@ -1498,6 +1619,124 @@
     els.ownedCount.textContent = String(ownedCount);
   }
 
+  let stockThemeOptionsBuilt = false;
+  function renderStockThemeFilter() {
+    const eligible = state.category === 'all' || state.category === 'stock';
+    els.stockThemeBar.hidden = !eligible;
+    if (!eligible) {
+      state.stockTheme = '';
+      els.stockThemeSelect.value = '';
+      return;
+    }
+    const stockRows = getKeywordFilteredRows().filter(
+      (row) => categoryOf(row) === 'stock',
+    );
+    const counts = Object.fromEntries(
+      STOCK_THEME_DEFS.map((theme) => [theme.id, 0]),
+    );
+    let otherCount = 0;
+    for (const row of stockRows) {
+      const matched = stockThemeId(row);
+      if (!matched) otherCount += 1;
+      else if (Object.prototype.hasOwnProperty.call(counts, matched)) counts[matched] += 1;
+    }
+    if (!stockThemeOptionsBuilt) {
+      for (const theme of STOCK_THEME_DEFS) {
+        const option = el('option', null, theme.label);
+        option.value = theme.id;
+        els.stockThemeSelect.append(option);
+      }
+      const other = el('option', null, '其他股基');
+      other.value = 'other';
+      els.stockThemeSelect.append(other);
+      stockThemeOptionsBuilt = true;
+    }
+    for (const option of els.stockThemeSelect.options) {
+      if (!option.value) continue;
+      const count = option.value === 'other' ? otherCount : counts[option.value] || 0;
+      const label =
+        option.value === 'other'
+          ? '其他股基'
+          : STOCK_THEME_DEFS.find((theme) => theme.id === option.value)?.label ||
+            option.value;
+      option.textContent = `${label}（${count}）`;
+    }
+    els.stockThemeSelect.value = state.stockTheme;
+    els.stockThemeSelect.disabled = stockRows.length === 0;
+  }
+
+  function makePrimaryThemeButton(value, label, count, selected, unclassified = false) {
+    const button = el(
+      'button',
+      `primary-theme-filter${unclassified ? ' is-unclassified' : ''}`,
+    );
+    button.type = 'button';
+    button.dataset.primaryTheme = value;
+    button.setAttribute('aria-pressed', String(selected));
+    const name = value ? label : '全部最相关主题';
+    button.setAttribute(
+      'aria-label',
+      `${name}，${count} 只基金${selected ? '，已选中' : ''}`,
+    );
+    if (!value) {
+      button.title = selected ? '当前显示全部基金' : '清除最相关主题筛选，显示全部基金';
+    } else {
+      button.title = selected ? '点击取消此筛选' : '点击按此主题筛选';
+    }
+    button.append(el('span', 'primary-theme-name', label));
+    const countEl = el('span', 'primary-theme-count', String(count));
+    countEl.setAttribute('aria-hidden', 'true');
+    button.append(countEl);
+    return button;
+  }
+
+  function renderPrimaryThemeFilters() {
+    const eligible = state.category === 'all' || state.category === 'stock';
+    els.primaryThemeBar.hidden = !eligible;
+    if (!eligible) {
+      state.primaryThemeFilter = '';
+      els.primaryThemeFilters.replaceChildren();
+      return;
+    }
+    const rows = getCategoryFilteredRows();
+    const counts = new Map();
+    let untagged = 0;
+    for (const row of rows) {
+      const theme = primaryThemeOf(row);
+      if (!theme) {
+        untagged += 1;
+      } else {
+        counts.set(theme, (counts.get(theme) || 0) + 1);
+      }
+    }
+    const active = state.primaryThemeFilter;
+    if (active && active !== PRIMARY_THEME_NONE && !counts.has(active)) {
+      counts.set(active, 0);
+    }
+    const themes = [...counts.entries()].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'),
+    );
+    const fragment = document.createDocumentFragment();
+    fragment.append(makePrimaryThemeButton('', '全部', rows.length, !active));
+    for (const [theme, count] of themes) {
+      fragment.append(
+        makePrimaryThemeButton(theme, theme, count, active === theme),
+      );
+    }
+    if (untagged > 0 || active === PRIMARY_THEME_NONE) {
+      fragment.append(
+        makePrimaryThemeButton(
+          PRIMARY_THEME_NONE,
+          '无最相关主题',
+          untagged,
+          active === PRIMARY_THEME_NONE,
+          true,
+        ),
+      );
+    }
+    els.primaryThemeFilters.replaceChildren(fragment);
+  }
+
   function renderMarkFilters() {
     const counts = Object.fromEntries(MARK_DEFS.map((mark) => [mark.key, 0]));
     for (const row of getCategoryFilteredRows()) {
@@ -1543,6 +1782,7 @@
     if (!Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, category)) return;
     if (state.category === category) return;
     state.category = category;
+    state.stockTheme = '';
     renderTable();
     renderSummary();
     const activeButton = els.categoryFilters.querySelector(`button[data-category="${category}"]`);
@@ -1605,10 +1845,34 @@
     if (first) first.focus();
   }
 
+  function togglePrimaryThemeFilter(value) {
+    const next = String(value || '');
+    if (!next || state.primaryThemeFilter === next) {
+      state.primaryThemeFilter = '';
+    } else {
+      state.primaryThemeFilter = next;
+    }
+    renderTable();
+    renderSummary();
+    const target = [...els.primaryThemeFilters.querySelectorAll('button[data-primary-theme]')].find(
+      (button) => button.dataset.primaryTheme === next,
+    );
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  function clearPrimaryThemeFilter() {
+    state.primaryThemeFilter = '';
+    renderTable();
+    renderSummary();
+    const allButton = els.primaryThemeFilters.querySelector('button[data-primary-theme=""]');
+    if (allButton) allButton.focus();
+  }
+
   function clearAllFilters() {
     els.filterInput.value = '';
     state.filter = '';
     state.category = 'all';
+    state.primaryThemeFilter = '';
     state.markFilter.clear();
     state.themeFilter.clear();
     els.clearFilter.hidden = true;
@@ -1621,6 +1885,8 @@
     hideTradePreview();
     closeRowMenu();
     renderCategoryFilters();
+    renderStockThemeFilter();
+    renderPrimaryThemeFilters();
     renderMarkFilters();
     renderThemeFilterBar();
     renderSortStats();
@@ -1632,10 +1898,12 @@
       const categoryLabel = state.category === 'all' ? '' : CATEGORY_LABELS[state.category];
       const markLabel = selectedMarkLabels().join(' ');
       const themeLabel = [...state.themeFilter].join('、');
+      const primaryLabel = primaryThemeFilterLabel();
       if (state.rows.length && state.themeFilter.size) {
         const conditions = [
           query ? `搜索“${query}”` : '',
           categoryLabel ? `“${categoryLabel}”分类` : '',
+          primaryLabel,
           markLabel ? `标记 ${markLabel}` : '',
           `主题“${themeLabel}”`,
         ].filter(Boolean);
@@ -1651,6 +1919,7 @@
         const conditions = [
           query ? `搜索“${query}”` : '',
           categoryLabel ? `“${categoryLabel}”分类` : '',
+          primaryLabel,
           `标记 ${markLabel}`,
         ].filter(Boolean);
         els.tbody.append(
@@ -1659,6 +1928,25 @@
             '没有匹配的标记',
             `当前没有同时符合${conditions.join('、')}的自选基金，可以清除标记筛选或调整搜索/分类。`,
             { label: '清除标记筛选', onClick: clearMarkFilter },
+          ),
+        );
+      } else if (state.rows.length && state.primaryThemeFilter) {
+        const stockThemeLabelText = state.stockTheme
+          ? `股基主题「${stockThemeLabel(state.stockTheme)}」`
+          : '';
+        const conditions = [
+          query ? `搜索“${query}”` : '',
+          categoryLabel ? `“${categoryLabel}”分类` : '',
+          stockThemeLabelText,
+          state.ownedOnly ? '只看持有' : '',
+          primaryLabel,
+        ].filter(Boolean);
+        els.tbody.append(
+          makeStateRow(
+            '◎',
+            '没有匹配的最相关主题',
+            `当前没有同时符合${conditions.join('、')}的自选基金，可以清除最相关主题筛选或调整搜索、分类及其他筛选。`,
+            { label: '清除最相关主题筛选', onClick: clearPrimaryThemeFilter },
           ),
         );
       } else if (state.rows.length && query && categoryLabel) {
@@ -3168,7 +3456,9 @@
     const themes = Array.isArray(row.relatedThemes) ? row.relatedThemes : [];
     els.aiDialogThemes.replaceChildren();
     if (themes.length) {
-      const chips = makeThemeChips(themes, 'ai-theme-chips', { interactive: false });
+      const chips = makeThemeChips(themes, 'ai-theme-chips', {
+        interactive: false,
+      });
       els.aiDialogThemes.replaceChildren(...chips.children);
       els.aiDialogThemes.hidden = false;
     } else {
@@ -3643,6 +3933,19 @@
     const button = event.target.closest('button[data-category]');
     if (!button || !els.categoryFilters.contains(button)) return;
     setCategory(button.dataset.category);
+  });
+
+  els.stockThemeSelect.addEventListener('change', () => {
+    state.stockTheme = els.stockThemeSelect.value;
+    if (state.stockTheme) state.category = 'stock';
+    renderTable();
+    renderSummary();
+  });
+
+  els.primaryThemeFilters.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-primary-theme]');
+    if (!button || !els.primaryThemeFilters.contains(button)) return;
+    togglePrimaryThemeFilter(button.dataset.primaryTheme);
   });
 
   els.ownedFilter.addEventListener('click', () => {

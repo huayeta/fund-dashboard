@@ -21,6 +21,7 @@ const {
   extractTradeInfo,
   extractHighlight,
   extractRelatedThemes,
+  extractPrimaryTheme,
   extractAiSummary,
   extractFundInterpretation,
   buildRow,
@@ -527,8 +528,59 @@ test('extractRelatedThemes 提取去重后的相关主题名称与代码', () =>
     { code: 'BK000054', name: '半导体' },
     { code: 'BK000053', name: '电子' },
   ]);
+  const sorted = extractRelatedThemes({
+    fundRelateTheme: [
+      { SEC_CODE: 'A', SEC_NAME: '智能穿戴', CORR_1Y: 88.7 },
+      { SEC_CODE: 'B', SEC_NAME: '通信', CORR_1Y: 90.8 },
+      { SEC_CODE: 'C', SEC_NAME: '光模块', CORR_1Y: 94.7 },
+    ],
+  });
+  assert.deepEqual(sorted.map((theme) => theme.name), ['光模块', '通信', '智能穿戴']);
+  const byOverlap = extractRelatedThemes({
+    fundRelateTheme: [
+      { SEC_CODE: 'A', SEC_NAME: '半导体', CORR_1Y: '', OL2TOP: 100 },
+      { SEC_CODE: 'B', SEC_NAME: '电子', CORR_1Y: '', OL2TOP: 42 },
+      { SEC_CODE: 'C', SEC_NAME: 'TMT', CORR_1Y: '', OL2TOP: 89.8 },
+    ],
+  });
+  assert.deepEqual(
+    byOverlap.map((theme) => theme.name),
+    ['半导体', 'TMT', '电子'],
+  );
   assert.deepEqual(extractRelatedThemes({}), []);
   assert.deepEqual(extractRelatedThemes(null), []);
+});
+
+test('extractPrimaryTheme 只取 fundRelateThemeInfo 第一项，缺失时为空', () => {
+  assert.equal(
+    extractPrimaryTheme(
+      {
+        fundRelateThemeInfo: [{ SEC_NAME: '半导体' }],
+      },
+    ),
+    '半导体',
+  );
+  assert.equal(
+    extractPrimaryTheme({ fundRelateThemeInfo: { SEC_NAME: '光模块' } }),
+    '光模块',
+  );
+  assert.equal(
+    extractPrimaryTheme(
+      {
+        fundRelateTheme: [
+          { SEC_NAME: '智能穿戴', CORR_1Y: 88.7 },
+          { SEC_NAME: '光模块', CORR_1Y: 94.7 },
+        ],
+      },
+    ),
+    null,
+  );
+  assert.equal(extractPrimaryTheme({ fundRelateThemeInfo: [] }), null);
+  assert.equal(
+    extractPrimaryTheme({ fundRelateTheme: [{ SEC_NAME: '电子', CORR_1Y: '' }] }),
+    null,
+  );
+  assert.equal(extractPrimaryTheme({}), null);
 });
 
 test('extractAiSummary 取最新报告期且有正文的 AI 摘要', () => {

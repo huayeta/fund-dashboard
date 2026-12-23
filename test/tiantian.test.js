@@ -76,16 +76,26 @@ test('getFundOverview 用 POST 表单调用 jjxqy1_2，并带齐字段列表与 
   assert.equal(form.appVersion, '6.5.5');
   // 业务参数与模块固定字段（固定字段覆盖调用方传入的同名字段，与原模块展开顺序一致）。
   assert.equal(form.fcode, '025687');
+  assert.equal(form.Fund, 'Fund');
   assert.equal(form.ISRG, '0');
   assert.equal(form.indexfields, '_id,INDEXCODE,BKID,INDEXNAME,INDEXVALUA,NEWINDEXTEXCH,PEP100');
   assert.match(form.fields, /^BENCH,ESTDIFF,INDEXNAME,LINKZSB,/);
   assert.match(form.fields, /,RZDF,PERIODNAME,SYL_1N,SYL_LN,SYL_Z,SOURCERATE,RATE,TSRQ,/);
-  assert.match(form.fields, /,BESTDT_STRATEGY,BESTDT_Y,BESTDT_TWY,BESTDT_TRY,BESTDT_FY$/);
+  assert.match(form.fields, /,BESTDT_STRATEGY,BESTDT_Y,BESTDT_TWY,BESTDT_TRY,BESTDT_FY,TJDLIST,/);
+  assert.match(form.fields, /,ZERODISCOUNTFLAG,ESTMARKET,MERGEESTABDATE$/);
   assert.match(form.fundUniqueInfo_fIELDS, /^FCODE,STDDEV1,STDDEV_1NRANK,/);
-  assert.match(form.fundUniqueInfo_fIELDS, /,TRKERROR_5NFSC$/);
+  assert.match(form.fundUniqueInfo_fIELDS, /,TRKERROR_5NFSC,,MAXRETRA_SDATE_SE,MAXRETRA_EDATE_SE,JGBL$/);
   assert.equal(form.fundUniqueInfo_fLFIELDS, 'FCODE,BUSINESSTYPE,BUSINESSTEXT,BUSINESSCODE,BUSINESSSUBTYPE,MARK');
   assert.equal(form.cfhFundFInfo_fields, 'INVESTMENTIDEAR,INVESTMENTIDEARIMG');
   assert.equal(form.relateThemeFields, 'FCODE,SEC_CODE,SEC_NAME,CORR_1Y,OL2TOP');
+  assert.equal(form.themeFields, 'SEC_CODE,SEC_NAME,RISK_ALL,CHANCE_ALL,ISSHOW,ISSHOWSCORE,CORR_1Y');
+  assert.equal(form.themeSortFields, 'CORR_1Y');
+  assert.equal(form.themeSort, 'desc');
+  assert.equal(form.companyFields, 'TOTALSCALE,ESTABDATE');
+  assert.equal(form.fundTagFields, 'APPID,FEATYPE');
+  assert.equal(form.BusinessTypeList, '1,4');
+  assert.equal(form.infoFields, 'FCODE,ACTYPE,ISRG,AFSTMAX');
+  assert.equal(form.rateFields, 'FIRSTCODE,MINDATE,MAXDATE,ACTYPE');
 });
 
 test('getFundPosition 用 POST 表单调用 jjxqy2 并透传业务参数与返回', async () => {

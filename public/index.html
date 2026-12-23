@@ -236,6 +236,30 @@
           </p>
         </div>
 
+        <div class="stock-theme-filter-bar" id="stockThemeBar">
+          <label class="stock-theme-filter-label" for="stockThemeSelect">股基主题</label>
+          <select
+            class="stock-theme-select"
+            id="stockThemeSelect"
+            aria-describedby="stockThemeHint"
+          >
+            <option value="">全部股基主题</option>
+          </select>
+          <p class="stock-theme-hint" id="stockThemeHint">
+            按唯一最相关主题归类，每只基金只归入一个分类。
+          </p>
+        </div>
+
+        <div class="primary-theme-filter-bar" id="primaryThemeBar">
+          <span class="primary-theme-filter-label" id="primaryThemeFilterLabel">最相关主题</span>
+          <div
+            class="primary-theme-filters"
+            id="primaryThemeFilters"
+            role="group"
+            aria-labelledby="primaryThemeFilterLabel"
+          ></div>
+        </div>
+
         <div class="mark-filter-bar">
           <span class="mark-filter-label" id="markFilterLabel">标记筛选</span>
           <div
