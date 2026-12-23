@@ -14,6 +14,7 @@ const {
   compoundSinceDate,
   dailyReturnStdDev,
   monthlyReturnSeries,
+  streakSummary,
   extractAllocation,
   extractBondAllocation,
   extractHoldings,
@@ -205,6 +206,32 @@ test('monthlyReturnSeries 按自然月复利并跳过缺失日涨跌幅', () => 
     { month: '2026-11', pct: 1, days: 1 },
   ]);
   assert.deepEqual(monthlyReturnSeries(null), []);
+});
+
+test('streakSummary 统计末端连续上涨或下跌的天数与累计涨跌幅', () => {
+  const up = [
+    { date: '2026-12-01', pct: -1 },
+    { date: '2026-12-02', pct: -2 },
+    { date: '2026-12-03', pct: 1 },
+    { date: '2026-12-04', pct: 2 },
+    { date: '2026-12-05', pct: 3 },
+  ];
+  assert.deepEqual(streakSummary(up), {
+    direction: 'up',
+    days: 3,
+    totalPct: 6.11,
+    startDate: '2026-12-03',
+    endDate: '2026-12-05',
+  });
+  assert.deepEqual(streakSummary(up.slice(0, 2)), {
+    direction: 'down',
+    days: 2,
+    totalPct: -2.98,
+    startDate: '2026-12-01',
+    endDate: '2026-12-02',
+  });
+  assert.equal(streakSummary([{ date: '2026-12-05', pct: 0 }]), null);
+  assert.equal(streakSummary([]), null);
 });
 
 test('extractAllocation 选最新且有数据的报告期', () => {

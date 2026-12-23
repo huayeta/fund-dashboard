@@ -1220,6 +1220,12 @@ th.col-volatility {
   text-align: right;
 }
 
+th.col-streak {
+  inline-size: 78px;
+  min-inline-size: 74px;
+  text-align: right;
+}
+
 th.col-name {
   min-inline-size: 147px;
 }
@@ -1687,6 +1693,36 @@ td.col-valuation {
 
 .growth-rank-top5 {
   color: deepskyblue;
+}
+
+.col-streak {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.streak-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-inline-size: 0;
+}
+
+.streak-count,
+.streak-total {
+  display: block;
+  font-size: 0.68rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.streak-count.up,
+.streak-total.up {
+  color: var(--up);
+}
+
+.streak-count.down,
+.streak-total.down {
+  color: var(--down);
 }
 
 /* 资产配置 */
@@ -4037,7 +4073,8 @@ tbody td.col-owned {
   /* 复杂单元格：左侧标签，右侧内容不铺满整行 */
   tbody td.col-alloc-feature > .alloc-feature-combined,
   tbody td.col-bond > .bond-summary,
-  tbody td.col-navdate > .nav-date-stack {
+  tbody td.col-navdate > .nav-date-stack,
+  tbody td.col-streak > .streak-stack {
     flex: 0 1 auto;
     min-inline-size: 0;
     max-inline-size: 68%;

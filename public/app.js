@@ -565,6 +565,9 @@
     if (key === 'stdDev90d') {
       return isNum(row.stdDev90d?.value) ? row.stdDev90d.value : null;
     }
+    if (key === 'streak') {
+      return isNum(row.streak?.totalPct) ? row.streak.totalPct : null;
+    }
     if (key === 'bondInterestRate') {
       return isNum(row.bondAllocation?.interestRate)
         ? row.bondAllocation.interestRate
@@ -864,6 +867,39 @@
     const value = el('span', 'stddev-value', formatUnsignedPercent(stat.value));
     value.title = `近 ${stat.days} 个交易日（${stat.startDate} 至 ${stat.endDate}）日涨跌幅的样本标准差（未年化），数值越小波动越低`;
     td.append(value);
+    return td;
+  }
+
+  function makeStreakCell(row) {
+    const td = el('td', 'col-streak');
+    td.dataset.label = '连涨连跌';
+    const streak = row.streak;
+    if (!streak || !isNum(streak.days) || !streak.days || !isNum(streak.totalPct)) {
+      const empty = el('span', 'na', '—');
+      empty.title = '最新交易日涨跌幅为 0 或历史数据不足，无法计算连续涨跌';
+      td.append(empty);
+      return td;
+    }
+    const up = streak.direction === 'up';
+    td.title = `${streak.startDate} 至 ${streak.endDate} 连续${
+      up ? '上涨' : '下跌'
+    } ${streak.days} 天，累计${up ? '涨幅' : '跌幅'} ${formatPercent(
+      streak.totalPct,
+    )}（按日涨跌幅复利计算）`;
+    const stack = el('div', 'streak-stack');
+    stack.append(
+      el(
+        'span',
+        `streak-count ${up ? 'up' : 'down'}`,
+        `${up ? '连涨' : '连跌'} ${streak.days}天`,
+      ),
+      el(
+        'span',
+        `streak-total ${up ? 'up' : 'down'}`,
+        formatPercent(streak.totalPct),
+      ),
+    );
+    td.append(stack);
     return td;
   }
 
@@ -1313,6 +1349,7 @@
       nameTd.append(extras);
     }
     tr.append(nameTd);
+    tr.append(makeStreakCell(row));
     tr.append(makeValuationCell(row));
 
     const growth = row.growth || {};
@@ -1405,7 +1442,7 @@
   function makeStateRow(badge, title, description, action) {
     const tr = el('tr', 'state-row');
     const td = el('td');
-    td.colSpan = 19;
+    td.colSpan = 20;
     const box = el('div', 'empty-state');
     const icon = el('span', 'empty-badge', badge);
     icon.setAttribute('aria-hidden', 'true');
@@ -1427,7 +1464,7 @@
     for (let i = 0; i < rowCount; i++) {
       const tr = el('tr', 'skeleton-row');
       const td = el('td');
-      td.colSpan = 19;
+      td.colSpan = 20;
       const cells = el('div', 'skeleton-cells');
       for (let j = 0; j < 8; j++) cells.append(el('span', 'skeleton-bar'));
       td.append(cells);
