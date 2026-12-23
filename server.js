@@ -50,10 +50,9 @@ const AUTO_REFRESH = !['0', 'false', 'no', 'off'].includes(
 );
 const DEFAULT_AUTO_CHECK_TIMES = [
   '09:30',
-  '15:10',
-  '16:30',
-  '18:00',
   '19:30',
+  '19:40',
+  '19:50',
   '20:00', '20:10', '20:20', '20:30', '20:40', '20:50',
   '21:00', '21:10', '21:20', '21:30',
   '21:45', '22:00', '22:15', '22:30',
@@ -233,7 +232,7 @@ function navCheckWindowOpen(now = new Date()) {
   const timeKey = holidayCalendar.timeKeyInTimeZone(now);
   const [hour, minute] = timeKey.split(':').map(Number);
   const minutes = hour * 60 + minute;
-  return minutes >= 15 * 60 + 10 && minutes <= 23 * 60 + 30;
+  return minutes >= 19 * 60 + 30 && minutes <= 23 * 60 + 30;
 }
 
 async function mapLimit(items, limit, worker) {

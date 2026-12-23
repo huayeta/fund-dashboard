@@ -49,7 +49,7 @@ test('节假日年度响应转换后生效，接口失败时退回工作日判�
   assert.equal(await fallback.isTradingDay('2026-12-26'), false);
 });
 
-test('expectedNavDate 按交易日和 15:10 分界计算应到净值日期', async () => {
+test('expectedNavDate 按交易日和 19:30 分界计算应到净值日期', async () => {
   const calendar = createHolidayCalendar({
     fetchImpl: async () => ({
       ok: true,
@@ -64,7 +64,11 @@ test('expectedNavDate 按交易日和 15:10 分界计算应到净值日期', asy
     '2026-12-22',
   );
   assert.equal(
-    await calendar.expectedNavDate(new Date('2026-12-23T15:10:00+08:00')),
+    await calendar.expectedNavDate(new Date('2026-12-23T19:29:00+08:00')),
+    '2026-12-22',
+  );
+  assert.equal(
+    await calendar.expectedNavDate(new Date('2026-12-23T19:30:00+08:00')),
     '2026-12-23',
   );
   assert.equal(

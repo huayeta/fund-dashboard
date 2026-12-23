@@ -1180,7 +1180,7 @@ th.col-with-stat {
   gap: 3px;
   margin-inline-start: 4px;
   font-size: 0.6rem;
-  font-weight: 600;
+  font-weight: normal;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   vertical-align: middle;
@@ -1215,8 +1215,8 @@ th.col-valuation {
 }
 
 th.col-volatility {
-  inline-size: 94px;
-  min-inline-size: 88px;
+  inline-size: 76px;
+  min-inline-size: 72px;
   text-align: right;
 }
 
@@ -1403,6 +1403,22 @@ td.col-valuation {
   outline-offset: 2px;
 }
 
+.fund-name-btn.is-purchase-restricted .fund-name-text {
+  color: #6b7280;
+  font-weight: 100;
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+
+.fund-name-btn.is-purchase-restricted:hover {
+  color: #6b7280;
+  text-decoration: none;
+}
+
+.fund-name-text {
+  overflow-wrap: anywhere;
+}
+
 .fund-mark-inline {
   margin-inline-start: 0;
   letter-spacing: 0;
@@ -1548,7 +1564,6 @@ td.col-valuation {
   color: var(--text-2);
   font: inherit;
   font-size: 0.62rem;
-  font-weight: 600;
   line-height: 1.35;
   white-space: nowrap;
   cursor: pointer;
@@ -1632,7 +1647,6 @@ td.col-valuation {
 
 .pct {
   font-size: 0.86rem;
-  font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1667,10 +1681,13 @@ td.col-valuation {
   display: inline;
   color: var(--muted);
   font-size: 0.68rem;
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
   white-space: nowrap;
+}
+
+.growth-rank-top5 {
+  color: deepskyblue;
 }
 
 /* 资产配置 */

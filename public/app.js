@@ -260,6 +260,19 @@
     return status || '限购 —';
   }
 
+  function isPurchaseRestricted(row) {
+    const purchase = row?.trade?.purchase;
+    if (!purchase) return false;
+    const status = String(purchase.status || '');
+    const notice = String(purchase.notice || '');
+    if (/暂停/.test(status) || /暂停/.test(notice)) return true;
+    return (
+      isNum(purchase.maxDailyAmount) &&
+      purchase.maxDailyAmount > 0 &&
+      purchase.maxDailyAmount <= 100000
+    );
+  }
+
   function purchaseBadgeClass(trade) {
     const purchase = trade?.purchase;
     if (!purchase) return '';
@@ -424,7 +437,7 @@
     const tokens = filterTokens();
     if (!tokens.length) return state.rows.slice();
     return state.rows.filter((row) => {
-      const haystack = [row.code, row.name, row.type, row.company]
+      const haystack = [row.code, row.name, row.type, row.company, row.note]
         .filter(Boolean)
         .join(' ')
         .toLocaleLowerCase('zh-CN');
@@ -723,11 +736,15 @@
     const wrap = el('span', 'growth-value');
     wrap.append(span);
     if (isNum(value) && options.ranking) {
-      const rankEl = el(
-        'span',
-        'growth-rank',
-        `${options.ranking.rank}/${options.ranking.total}`,
-      );
+      const rankEl = el('span', 'growth-rank');
+      if (options.ranking.rank <= 5) {
+        rankEl.append(
+          el('span', 'growth-rank-top5', String(options.ranking.rank)),
+          document.createTextNode(`/${options.ranking.total}`),
+        );
+      } else {
+        rankEl.textContent = `${options.ranking.rank}/${options.ranking.total}`;
+      }
       rankEl.title = `${label} · ${options.ranking.categoryLabel}分类涨幅第 ${options.ranking.rank} 名，共 ${options.ranking.total} 只基金（按当前自选计算）`;
       rankEl.setAttribute('aria-hidden', 'true');
       wrap.append(
@@ -829,12 +846,12 @@
 
   function makeStdDevCell(row) {
     const td = el('td', 'num col-volatility');
-    td.dataset.label = '90日标准差';
+    td.dataset.label = '标准差';
     const stat = row.stdDev90d;
     if (!stat || !isNum(stat.value)) {
       const empty = el('span', 'na', '—');
       empty.title = row.isMoneyFund
-        ? '货币基金不适用日涨跌幅口径，暂无 90 日标准差'
+        ? '货币基金不适用日涨跌幅口径，暂无标准差'
         : '近 90 个交易日日涨跌幅数据不足';
       td.append(empty);
       return td;
@@ -1233,15 +1250,22 @@
     // 名称
     const nameTd = el('td', 'col-name');
     nameTd.dataset.label = '名称';
-    const nameMain = el(
-      'button',
-      'fund-name fund-name-btn',
-      row.name || (row.available ? '未命名基金' : '暂无基金资料'),
-    );
+    const nameMain = el('button', 'fund-name fund-name-btn');
     nameMain.type = 'button';
     nameMain.dataset.fundCode = row.code;
     nameMain.setAttribute('aria-haspopup', 'dialog');
-    nameMain.title = '查看日涨幅';
+    const nameText = el(
+      'span',
+      'fund-name-text',
+      row.name || (row.available ? '未命名基金' : '暂无基金资料'),
+    );
+    nameMain.append(nameText);
+    if (isPurchaseRestricted(row)) {
+      nameMain.classList.add('is-purchase-restricted');
+      nameMain.title = '暂停或限制申购；点击查看日涨幅';
+    } else {
+      nameMain.title = '查看日涨幅';
+    }
     const markBadges = makeMarkBadges(row);
     const navFire = makeNavFireBadge(row);
     if (navFire) nameMain.append(navFire);
@@ -4047,7 +4071,7 @@
     const weekday = now.getDay();
     if (weekday === 0 || weekday === 6) return;
     const minutes = now.getHours() * 60 + now.getMinutes();
-    if (minutes < 15 * 60 || minutes > 23 * 60 + 30) return;
+    if (minutes < 19 * 60 + 30 || minutes > 23 * 60 + 30) return;
     void loadFunds({ silent: true });
   }
 
