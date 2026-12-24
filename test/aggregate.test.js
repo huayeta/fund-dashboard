@@ -770,6 +770,25 @@ test('buildRow 组装表格一行，映射官方区间并计算近 3 天/1 周/2
   assert.equal(row.highlight.volatility1y, null);
 });
 
+test('buildRow 用最新历史净值校正同一净值日滞后的 RZDF', () => {
+  const overview = sampleOverview();
+  overview.data.baseInfo[0].RZDF = '-4.85';
+  const history = sampleHistory();
+  history.Datas[0] = { ...history.Datas[0], JZZZL: '0.04' };
+
+  const row = buildRow('025687', { overview, history });
+  assert.equal(row.navDate, '2024-01-06');
+  assert.equal(row.dayGrowth, 0.04);
+  assert.equal(row.dailyGrowth.at(-1).pct, 0.04);
+
+  const newerBase = sampleOverview();
+  newerBase.data.baseInfo[0].FSRQ = '2024-01-08';
+  newerBase.data.baseInfo[0].RZDF = '1.23';
+  const newerBaseRow = buildRow('025687', { overview: newerBase, history: sampleHistory() });
+  assert.equal(newerBaseRow.navDate, '2024-01-06');
+  assert.equal(newerBaseRow.dayGrowth, 1.23, '概况日期更新时保留官方 RZDF');
+});
+
 test('buildRow 用最近 5 个交易日复利计算近 1 周，历史不足 6 条净值时为空', () => {
   const history = {
     // 上游默认最新在前；近 1 周取最后 5 个日涨跌幅（2024-01-03 至 2024-01-09），2024-01-02 只作为净值参照。

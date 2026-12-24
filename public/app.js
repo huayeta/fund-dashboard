@@ -6,7 +6,7 @@
     sort: { key: null, direction: 1 },
     filter: '',
     category: 'all',
-    stockTheme: '',
+    sector: '',
     primaryThemeFilter: '',
     ownedOnly: false,
     markFilter: new Set(),
@@ -55,8 +55,8 @@
     filterInput: document.getElementById('fundFilter'),
     clearFilter: document.getElementById('clearFilter'),
     categoryFilters: document.getElementById('categoryFilters'),
-    stockThemeBar: document.getElementById('stockThemeBar'),
-    stockThemeSelect: document.getElementById('stockThemeSelect'),
+    sectorBar: document.getElementById('sectorBar'),
+    sectorFilters: document.getElementById('sectorFilters'),
     primaryThemeBar: document.getElementById('primaryThemeBar'),
     primaryThemeFilters: document.getElementById('primaryThemeFilters'),
     ownedFilter: document.getElementById('ownedFilter'),
@@ -117,16 +117,38 @@
     noteDelete: document.getElementById('noteDelete'),
     noteCancel: document.getElementById('noteCancel'),
     noteSave: document.getElementById('noteSave'),
+    sectorDialog: document.getElementById('sectorDialog'),
+    sectorDialogTitle: document.getElementById('sectorDialogTitle'),
+    sectorDialogMeta: document.getElementById('sectorDialogMeta'),
+    sectorDialogClose: document.getElementById('sectorDialogClose'),
+    sectorForm: document.getElementById('sectorForm'),
+    sectorSelect: document.getElementById('sectorSelect'),
+    sectorDialogHint: document.getElementById('sectorDialogHint'),
+    sectorMessage: document.getElementById('sectorMessage'),
+    sectorCancel: document.getElementById('sectorCancel'),
+    sectorSave: document.getElementById('sectorSave'),
     compareDialog: document.getElementById('compareDialog'),
-    compareDialogTitle: document.getElementById('compareDialogTitle'),
     compareDialogMeta: document.getElementById('compareDialogMeta'),
     compareDialogClose: document.getElementById('compareDialogClose'),
-    compareTableWrap: document.getElementById('compareTableWrap'),
-    compareCaption: document.getElementById('compareCaption'),
-    compareHead: document.getElementById('compareHead'),
-    compareBody: document.getElementById('compareBody'),
-    compareEmpty: document.getElementById('compareEmpty'),
-    compareNote: document.getElementById('compareNote'),
+    compareTabs: document.getElementById('compareTabs'),
+    compareTabDaily: document.getElementById('compareTabDaily'),
+    compareTabMonthly: document.getElementById('compareTabMonthly'),
+    comparePanels: {
+      daily: {
+        panel: document.getElementById('comparePanelDaily'),
+        wrap: document.getElementById('compareTableWrapDaily'),
+        head: document.getElementById('compareHeadDaily'),
+        body: document.getElementById('compareBodyDaily'),
+        empty: document.getElementById('compareEmptyDaily'),
+      },
+      monthly: {
+        panel: document.getElementById('comparePanelMonthly'),
+        wrap: document.getElementById('compareTableWrapMonthly'),
+        head: document.getElementById('compareHeadMonthly'),
+        body: document.getElementById('compareBodyMonthly'),
+        empty: document.getElementById('compareEmptyMonthly'),
+      },
+    },
     removeDialog: document.getElementById('removeDialog'),
     removeDialogTitle: document.getElementById('removeDialogTitle'),
     removeDialogBody: document.getElementById('removeDialogBody'),
@@ -180,36 +202,34 @@
     { key: 'lift', emoji: '🏋🏿', name: '举重' },
     { key: 'money', emoji: '💸', name: '金钱' },
   ]);
-  const STOCK_THEME_DEFS = Object.freeze([
-    { id: '1', label: 'CPO通信', aliases: ['CPO', 'CPO通信', '光模块', '光通信', 'F5G', '通信设备', '通信', '5G', 'TMT', 'PCB'] },
-    { id: '2', label: '半导体', aliases: ['半导体', '第三代半导体', '光刻胶', '存储芯片', '芯片', '电子'] },
-    { id: '3', label: '机器人', aliases: ['机器人', '人形机器人', '高端制造', '高端装备', '工业4.0', '工业互联'] },
-    { id: '4', label: '算力', aliases: ['算力', '算力租赁', '东数西算', '数据要素', '云计算', '科技'] },
-    { id: '5', label: '电池', aliases: ['电池', '锂电池', '固态电池', '储能', '新能源车', '汽车热管理'] },
-    { id: '6', label: '创新药', aliases: ['创新药', '化学制药', 'CRO', '精准医疗', '医药生物', '医疗服务'] },
-    { id: '7', label: '军工', aliases: ['军工', '商业航天'] },
+  const SECTOR_DEFS = Object.freeze([
+    { id: '1', label: 'CPO通信', aliases: ['CPO', 'CPO通信', '光模块', '光通信','通信设备', '通信', '5G', 'PCB','元件'] },
+    { id: '2', label: '半导体', aliases: ['半导体', '第三代半导体', '光刻胶', '汽车热管理'] },
+    { id: '3', label: '机器人', aliases: ['机器人', '人形机器人'] },
+    { id: '4', label: '算力', aliases: ['算力', '算力租赁', '东数西算', '云计算', '计算机'] },
+    { id: '5', label: '电池', aliases: ['电池', '锂电池', '固态电池', '新能源车'] },
+    { id: '6', label: '创新药', aliases: ['创新药', '化学制药', 'CRO', '精准医疗', '医药生物', '医疗服务', '中药'], nameAliases: ['医疗', '创新药', '医药'] },
+    { id: '7', label: '军工', aliases: ['军工', '商业航天', '卫星互联网'] },
     { id: '8', label: '低空经济', aliases: ['低空经济', '无人驾驶'] },
-    { id: '9', label: '永磁稀土', aliases: ['永磁稀土', '稀土永磁', '稀土', '资源'] },
+    { id: '9', label: '永磁稀土', aliases: ['永磁稀土', '稀土永磁', '稀土'] },
     { id: '10', label: '存储芯片', aliases: ['存储芯片'] },
     { id: '11', label: '锂矿', aliases: ['锂矿'] },
-    { id: '12', label: 'MLCC', aliases: ['MLCC', '元件'] },
-    { id: '13', label: '游戏', aliases: ['游戏', '传媒', '元宇宙'] },
+    { id: '12', label: 'MLCC', aliases: ['MLCC'] },
+    { id: '13', label: '游戏', aliases: ['游戏', '传媒'] },
     { id: '14', label: '北证50', aliases: ['北证50'], nameAliases: ['北证50', '北证'] },
     { id: '15', label: '科创芯片', aliases: ['科创芯片'], nameAliases: ['科创芯片'] },
-    { id: '16', label: '人工智能', aliases: ['人工智能', 'AI应用', 'AI手机', 'AI眼镜', '科技'] },
-    { id: '17', label: '有色金属', aliases: ['有色金属', '工业金属', '资源', '大宗商品'] },
+    { id: '16', label: '人工智能', aliases: ['人工智能', 'AI应用', 'AI手机', 'AI眼镜'] },
+    { id: '17', label: '有色金属', aliases: ['有色金属', '工业金属', '小金属', '贵金属'], nameAliases: ['黄金'] },
     { id: '18', label: '电网设备', aliases: ['电网设备', '电力设备', '电力', '公用事业'] },
-    { id: '19', label: '保险', aliases: ['保险', '金融', '非银金融'] },
-    { id: '20', label: '银行', aliases: ['银行', '金融'] },
+    { id: '19', label: '老登', aliases: ['银行', '保险', '金融', '非银金融', '煤炭', '农林牧渔', '证券', '城商行', '食品饮料'], nameAliases: ['红利'] },
     { id: '21', label: '微盘股', aliases: ['微盘股'] },
-    { id: '22', label: '新能源', aliases: ['新能源', '光伏设备', '碳中和', '绿色电力', '储能', '电力'] },
-    { id: '24', label: '东数西算', aliases: ['东数西算'] },
+    { id: '22', label: '新能源', aliases: ['新能源', '光伏设备'] },
     { id: '25', label: '恒生科技', aliases: ['恒生科技'], nameAliases: ['恒生科技'] },
-    { id: '26', label: '科创50', aliases: ['科创50'], nameAliases: ['科创50'] },
-    { id: '27', label: '消费电子', aliases: ['消费电子', '智能穿戴', '智能家居', '元件', 'PCB', 'LED', '华为', '电子'] },
+    { id: '26', label: '科创50', aliases: ['科创50'], nameAliases: ['科创50', '创业', '科创板'] },
+    { id: '27', label: '消费电子', aliases: ['消费电子'], nameAliases: ['消费电子'] },
     { id: '28', label: '精选小盘股', aliases: ['精选小盘股'], nameAliases: ['小盘'] },
     { id: '29', label: '脑机接口', aliases: ['脑机接口'] },
-    { id: '30', label: '基础化工', aliases: ['基础化工', '材料'] },
+    { id: '30', label: '基础化工', aliases: ['基础化工'] },
     { id: '31', label: '可控核聚变', aliases: ['可控核聚变'] },
     { id: '32', label: '算力租赁', aliases: ['算力租赁'] },
   ]);
@@ -502,30 +522,94 @@
     return isNum(stock) && stock > 0 ? 'stock' : 'bond';
   }
 
-  function stockThemeId(row) {
+  function sectorMatch(row) {
+    const override = String(row.sectorOverride || '').trim();
+    if (override) {
+      if (override === '其他股基' || override === 'other') {
+        return { id: null, by: 'manual-other' };
+      }
+      const overridden = SECTOR_DEFS.find(
+        (theme) => theme.label === override || theme.id === override,
+      );
+      if (overridden) {
+        return { id: overridden.id, by: 'manual', theme: overridden };
+      }
+    }
     const fundName = String(row.name || '');
-    for (const theme of STOCK_THEME_DEFS) {
-      if ((theme.nameAliases || []).some((alias) => fundName.includes(alias))) {
-        return theme.id;
+    for (const theme of SECTOR_DEFS) {
+      const matchedAlias = (theme.nameAliases || []).find((alias) =>
+        fundName.includes(alias),
+      );
+      if (matchedAlias) {
+        return {
+          id: theme.id,
+          by: 'name',
+          theme,
+          matched: matchedAlias,
+        };
       }
     }
     const primary = String(row.primaryTheme || '').trim();
-    if (!primary) return null;
-    const matched = STOCK_THEME_DEFS.find(
+    if (!primary) return { id: null, by: 'empty' };
+    const matched = SECTOR_DEFS.find(
       (theme) => theme.label === primary || theme.aliases.includes(primary),
     );
-    return matched?.id || null;
+    if (matched) {
+      return { id: matched.id, by: 'primary', theme: matched, matched: primary };
+    }
+    return { id: null, by: 'unmatched', primary };
   }
 
-  function stockThemeMatches(row, id) {
+  function sectorId(row) {
+    return sectorMatch(row).id;
+  }
+
+  function sectorAliasText(theme) {
+    const aliases = Array.isArray(theme?.aliases) ? theme.aliases : [];
+    const nameAliases = Array.isArray(theme?.nameAliases) ? theme.nameAliases : [];
+    return `aliases：${aliases.length ? aliases.join('、') : '无'}\nnameAliases：${
+      nameAliases.length ? nameAliases.join('、') : '无'
+    }`;
+  }
+
+  function sectorBasisText(match) {
+    switch (match.by) {
+      case 'manual':
+        return '在右键菜单中手动指定';
+      case 'manual-other':
+        return '在右键菜单中手动指定为其他股基';
+      case 'name':
+        return `基金名称包含「${match.matched}」`;
+      case 'primary':
+        return (
+          match.matched === match.theme.label
+            ? `primaryTheme「${match.matched}」等于主题名`
+            : `primaryTheme「${match.matched}」命中 aliases`
+        );
+      case 'unmatched':
+        return `primaryTheme「${match.primary}」未命中 aliases`;
+      default:
+        return 'primaryTheme 为空，名称未命中 nameAliases';
+    }
+  }
+
+  function sectorTagTitle(row) {
+    const match = sectorMatch(row);
+    const label = match.theme?.label || '其他股基';
+    const basis = sectorBasisText(match);
+    const detail = match.theme ? `\n${sectorAliasText(match.theme)}` : '';
+    return `板块分类：${label}\n归类依据：${basis}${detail}`;
+  }
+
+  function sectorMatches(row, id) {
     if (!id) return true;
-    const matched = stockThemeId(row);
+    const matched = sectorId(row);
     return id === 'other' ? !matched : matched === id;
   }
 
-  function stockThemeLabel(id) {
+  function sectorLabel(id) {
     if (id === 'other') return '其他股基';
-    return STOCK_THEME_DEFS.find((theme) => theme.id === id)?.label || '';
+    return SECTOR_DEFS.find((theme) => theme.id === id)?.label || '';
   }
 
   const PRIMARY_THEME_NONE = '__none__';
@@ -559,8 +643,8 @@
     if (state.ownedOnly) {
       filtered = filtered.filter(isOwnedRow);
     }
-    if (state.stockTheme) {
-      filtered = filtered.filter((row) => stockThemeMatches(row, state.stockTheme));
+    if (state.sector) {
+      filtered = filtered.filter((row) => sectorMatches(row, state.sector));
     }
     if (state.primaryThemeFilter) {
       filtered = filtered.filter((row) => {
@@ -591,7 +675,7 @@
     return (
       Boolean(filterTokens().length) ||
       state.category !== 'all' ||
-      Boolean(state.stockTheme) ||
+      Boolean(state.sector) ||
       Boolean(state.primaryThemeFilter) ||
       state.ownedOnly ||
       state.markFilter.size > 0 ||
@@ -771,8 +855,8 @@
     const total = state.rows.length;
     const query = state.filter.trim();
     const categoryLabel = state.category === 'all' ? '' : CATEGORY_LABELS[state.category];
-    const stockThemeLabelText = state.stockTheme
-      ? `股基主题「${stockThemeLabel(state.stockTheme)}」`
+    const sectorLabelText = state.sector
+      ? `板块分类「${sectorLabel(state.sector)}」`
       : '';
     const primaryThemeLabelText = primaryThemeFilterLabel();
     const activeFilters = hasActiveFilters();
@@ -783,7 +867,7 @@
     if (!rows.length) {
       const conditions = [
         categoryLabel ? `${categoryLabel}分类` : '',
-        stockThemeLabelText,
+        sectorLabelText,
         primaryThemeLabelText,
         state.ownedOnly ? '只看持有' : '',
         query ? `搜索“${query}”` : '',
@@ -795,7 +879,7 @@
     }
     const scope = [
       categoryLabel,
-      stockThemeLabelText,
+      sectorLabelText,
       primaryThemeLabelText,
       state.ownedOnly ? '只看持有' : '',
       query ? `搜索“${query}”` : '',
@@ -812,7 +896,7 @@
     if (state.lastUpdated) parts.push(`数据时间 ${formatShortStamp(state.lastUpdated)}`);
     parts.push('点击带箭头的表头可排序');
     parts.push('右键基金行可添加备注或标记');
-    parts.push('点击基金行可多选，右键对比日/月涨幅');
+    parts.push('点击基金行可多选，右键可打开涨幅对比弹窗');
     if (els.wrapper.scrollWidth > els.wrapper.clientWidth + 1) {
       parts.push('Shift+滚轮或拖动底部滚动条可左右查看全部列');
     }
@@ -1404,9 +1488,18 @@
     tr.append(makeOwnedCell(row, purchaseView));
 
     // 代码（行表头）
-    const codeTh = el('th', 'col-code', row.code);
+    const codeTh = el('th', 'col-code');
     codeTh.scope = 'row';
     codeTh.dataset.label = '代码';
+    codeTh.dataset.fundCode = row.code;
+    codeTh.append(el('span', 'fund-code-text', row.code));
+    if (categoryOf(row) === 'stock') {
+      const themeId = sectorId(row);
+      const themeLabel = themeId ? sectorLabel(themeId) : '其他股基';
+      const themeTag = el('span', 'sector-cell-tag', themeLabel);
+      themeTag.title = sectorTagTitle(row);
+      codeTh.append(themeTag);
+    }
     tr.append(codeTh);
 
     // 名称
@@ -1619,50 +1712,90 @@
     els.ownedCount.textContent = String(ownedCount);
   }
 
-  let stockThemeOptionsBuilt = false;
-  function renderStockThemeFilter() {
+  function makeSectorButton(value, label, count, selected, { other = false } = {}) {
+    const button = el(
+      'button',
+      `sector-filter${other ? ' is-other' : ''}`,
+    );
+    button.type = 'button';
+    button.dataset.sector = value;
+    button.setAttribute('aria-pressed', String(selected));
+    const accessibleName = value ? label : '全部板块分类';
+    button.setAttribute(
+      'aria-label',
+      `${accessibleName}，${count} 只基金${selected ? '，已选中' : ''}`,
+    );
+    const actionTitle = !value
+      ? selected
+        ? '当前显示全部股基'
+        : '清除板块分类筛选，显示全部股基'
+      : selected
+        ? '点击取消此筛选'
+        : '点击按此板块分类筛选';
+    const definition =
+      value && value !== 'other'
+        ? SECTOR_DEFS.find((theme) => theme.id === value)
+        : null;
+    button.title = definition
+      ? `${actionTitle}\n${sectorAliasText(definition)}`
+      : other
+        ? `${actionTitle}\n未命中任何主题定义或手动指定归入此分类`
+        : actionTitle;
+    button.append(el('span', 'sector-name', label));
+    const countEl = el('span', 'sector-count', String(count));
+    countEl.setAttribute('aria-hidden', 'true');
+    button.append(countEl);
+    return button;
+  }
+
+  function renderSectorFilter() {
     const eligible = state.category === 'all' || state.category === 'stock';
-    els.stockThemeBar.hidden = !eligible;
+    els.sectorBar.hidden = !eligible;
     if (!eligible) {
-      state.stockTheme = '';
-      els.stockThemeSelect.value = '';
+      state.sector = '';
+      els.sectorFilters.replaceChildren();
       return;
     }
     const stockRows = getKeywordFilteredRows().filter(
       (row) => categoryOf(row) === 'stock',
     );
     const counts = Object.fromEntries(
-      STOCK_THEME_DEFS.map((theme) => [theme.id, 0]),
+      SECTOR_DEFS.map((theme) => [theme.id, 0]),
     );
     let otherCount = 0;
     for (const row of stockRows) {
-      const matched = stockThemeId(row);
+      const matched = sectorId(row);
       if (!matched) otherCount += 1;
       else if (Object.prototype.hasOwnProperty.call(counts, matched)) counts[matched] += 1;
     }
-    if (!stockThemeOptionsBuilt) {
-      for (const theme of STOCK_THEME_DEFS) {
-        const option = el('option', null, theme.label);
-        option.value = theme.id;
-        els.stockThemeSelect.append(option);
-      }
-      const other = el('option', null, '其他股基');
-      other.value = 'other';
-      els.stockThemeSelect.append(other);
-      stockThemeOptionsBuilt = true;
+    const themes = SECTOR_DEFS.map((theme, index) => ({
+      ...theme,
+      count: counts[theme.id] || 0,
+      index,
+    })).sort((a, b) => b.count - a.count || a.index - b.index);
+    const active = state.sector;
+    const fragment = document.createDocumentFragment();
+    fragment.append(makeSectorButton('', '全部', stockRows.length, !active));
+    for (const theme of themes) {
+      fragment.append(
+        makeSectorButton(
+          theme.id,
+          theme.label,
+          theme.count,
+          active === theme.id,
+        ),
+      );
     }
-    for (const option of els.stockThemeSelect.options) {
-      if (!option.value) continue;
-      const count = option.value === 'other' ? otherCount : counts[option.value] || 0;
-      const label =
-        option.value === 'other'
-          ? '其他股基'
-          : STOCK_THEME_DEFS.find((theme) => theme.id === option.value)?.label ||
-            option.value;
-      option.textContent = `${label}（${count}）`;
-    }
-    els.stockThemeSelect.value = state.stockTheme;
-    els.stockThemeSelect.disabled = stockRows.length === 0;
+    fragment.append(
+      makeSectorButton(
+        'other',
+        '其他股基',
+        otherCount,
+        active === 'other',
+        { other: true },
+      ),
+    );
+    els.sectorFilters.replaceChildren(fragment);
   }
 
   function makePrimaryThemeButton(value, label, count, selected, unclassified = false) {
@@ -1782,7 +1915,7 @@
     if (!Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, category)) return;
     if (state.category === category) return;
     state.category = category;
-    state.stockTheme = '';
+    state.sector = '';
     renderTable();
     renderSummary();
     const activeButton = els.categoryFilters.querySelector(`button[data-category="${category}"]`);
@@ -1845,6 +1978,30 @@
     if (first) first.focus();
   }
 
+  function toggleSectorFilter(value) {
+    const next = String(value || '');
+    if (!next || state.sector === next) {
+      state.sector = '';
+    } else {
+      state.sector = next;
+      state.category = 'stock';
+    }
+    renderTable();
+    renderSummary();
+    const target = [...els.sectorFilters.querySelectorAll('button[data-sector]')].find(
+      (button) => button.dataset.sector === next,
+    );
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  function clearSectorFilter() {
+    state.sector = '';
+    renderTable();
+    renderSummary();
+    const allButton = els.sectorFilters.querySelector('button[data-sector=""]');
+    if (allButton) allButton.focus();
+  }
+
   function togglePrimaryThemeFilter(value) {
     const next = String(value || '');
     if (!next || state.primaryThemeFilter === next) {
@@ -1872,6 +2029,7 @@
     els.filterInput.value = '';
     state.filter = '';
     state.category = 'all';
+    state.sector = '';
     state.primaryThemeFilter = '';
     state.markFilter.clear();
     state.themeFilter.clear();
@@ -1885,7 +2043,7 @@
     hideTradePreview();
     closeRowMenu();
     renderCategoryFilters();
-    renderStockThemeFilter();
+    renderSectorFilter();
     renderPrimaryThemeFilters();
     renderMarkFilters();
     renderThemeFilterBar();
@@ -1899,10 +2057,14 @@
       const markLabel = selectedMarkLabels().join(' ');
       const themeLabel = [...state.themeFilter].join('、');
       const primaryLabel = primaryThemeFilterLabel();
+      const sectorLabelText = state.sector
+        ? `板块分类「${sectorLabel(state.sector)}」`
+        : '';
       if (state.rows.length && state.themeFilter.size) {
         const conditions = [
           query ? `搜索“${query}”` : '',
           categoryLabel ? `“${categoryLabel}”分类` : '',
+          sectorLabelText,
           primaryLabel,
           markLabel ? `标记 ${markLabel}` : '',
           `主题“${themeLabel}”`,
@@ -1919,6 +2081,7 @@
         const conditions = [
           query ? `搜索“${query}”` : '',
           categoryLabel ? `“${categoryLabel}”分类` : '',
+          sectorLabelText,
           primaryLabel,
           `标记 ${markLabel}`,
         ].filter(Boolean);
@@ -1931,13 +2094,10 @@
           ),
         );
       } else if (state.rows.length && state.primaryThemeFilter) {
-        const stockThemeLabelText = state.stockTheme
-          ? `股基主题「${stockThemeLabel(state.stockTheme)}」`
-          : '';
         const conditions = [
           query ? `搜索“${query}”` : '',
           categoryLabel ? `“${categoryLabel}”分类` : '',
-          stockThemeLabelText,
+          sectorLabelText,
           state.ownedOnly ? '只看持有' : '',
           primaryLabel,
         ].filter(Boolean);
@@ -1947,6 +2107,21 @@
             '没有匹配的最相关主题',
             `当前没有同时符合${conditions.join('、')}的自选基金，可以清除最相关主题筛选或调整搜索、分类及其他筛选。`,
             { label: '清除最相关主题筛选', onClick: clearPrimaryThemeFilter },
+          ),
+        );
+      } else if (state.rows.length && state.sector) {
+        const conditions = [
+          query ? `搜索“${query}”` : '',
+          categoryLabel ? `“${categoryLabel}”分类` : '',
+          sectorLabelText,
+          state.ownedOnly ? '只看持有' : '',
+        ].filter(Boolean);
+        els.tbody.append(
+          makeStateRow(
+            '◎',
+            '没有匹配的板块分类',
+            `当前没有同时符合${conditions.join('、')}的自选基金，可以清除板块分类筛选或调整搜索、分类及其他筛选。`,
+            { label: '清除板块分类筛选', onClick: clearSectorFilter },
           ),
         );
       } else if (state.rows.length && query && categoryLabel) {
@@ -2856,7 +3031,22 @@
     noteItem.type = 'button';
     noteItem.setAttribute('role', 'menuitem');
     noteItem.dataset.rowAction = 'note';
-    els.rowMenu.append(noteItem, el('div', 'row-menu-sep'));
+    els.rowMenu.append(noteItem);
+    if (categoryOf(row) === 'stock') {
+      const themeId = sectorId(row);
+      const currentTheme = themeId ? sectorLabel(themeId) : '其他股基';
+      const themeItem = el(
+        'button',
+        'row-menu-item',
+        `设置板块分类：${currentTheme}`,
+      );
+      themeItem.type = 'button';
+      themeItem.setAttribute('role', 'menuitem');
+      themeItem.dataset.rowAction = 'sector';
+      themeItem.title = '手动指定该基金的板块分类，或恢复自动归类';
+      els.rowMenu.append(themeItem);
+    }
+    els.rowMenu.append(el('div', 'row-menu-sep'));
 
     for (const mark of MARK_DEFS) {
       const active = Array.isArray(row.marks) && row.marks.includes(mark.key);
@@ -2875,23 +3065,35 @@
 
     els.rowMenu.append(el('div', 'row-menu-sep'));
     const count = selectedRows().length;
-    const compareItems = [
-      ['compare-daily', '对比日涨幅'],
-      ['compare-monthly', '对比月涨幅'],
-    ];
-    for (const [action, label] of compareItems) {
-      const item = el(
-        'button',
-        'row-menu-item',
-        count >= 2 ? `${label}（${count}只）` : `${label}（至少选 2 只）`,
-      );
-      item.type = 'button';
-      item.setAttribute('role', 'menuitem');
-      item.dataset.rowAction = action;
-      item.disabled = count < 2;
-      if (count < 2) item.title = '请先点击基金行选择至少 2 只基金';
-      els.rowMenu.append(item);
-    }
+    const compareItem = el(
+      'button',
+      'row-menu-item',
+      count >= 2 ? `对比涨幅（${count}只）` : '对比涨幅（至少选 2 只）',
+    );
+    compareItem.type = 'button';
+    compareItem.setAttribute('role', 'menuitem');
+    compareItem.dataset.rowAction = 'compare';
+    compareItem.disabled = count < 2;
+    compareItem.title =
+      count >= 2
+        ? '打开日涨幅/月涨幅对比弹窗'
+        : '请先点击基金行选择至少 2 只基金';
+    els.rowMenu.append(compareItem);
+
+    els.rowMenu.append(el('div', 'row-menu-sep'));
+    const deleteItem = el(
+      'button',
+      'row-menu-item row-menu-item-danger',
+      count ? `批量删除已选基金（${count}只）` : '批量删除（先选择基金）',
+    );
+    deleteItem.type = 'button';
+    deleteItem.setAttribute('role', 'menuitem');
+    deleteItem.dataset.rowAction = 'batch-delete';
+    deleteItem.disabled = count === 0;
+    deleteItem.title = count
+      ? `删除已选的 ${count} 只基金并清理关联数据`
+      : '请先点击基金行选择要删除的基金';
+    els.rowMenu.append(deleteItem);
 
     els.rowMenu.hidden = false;
     els.rowMenu.style.left = '0px';
@@ -3194,12 +3396,26 @@
     return item && isNum(item.pct) ? item.pct : null;
   }
 
-  function openCompareDialog(mode) {
-    const rows = selectedRows();
-    if (rows.length < 2) {
-      showMessage('请先点击基金行选择至少 2 只基金，再进行对比。', 'info');
-      return;
+  function compareTabFor(mode) {
+    return mode === 'daily' ? els.compareTabDaily : els.compareTabMonthly;
+  }
+
+  function setCompareTab(mode, { focus = false } = {}) {
+    const dailyActive = mode === 'daily';
+    for (const [button, active] of [
+      [els.compareTabDaily, dailyActive],
+      [els.compareTabMonthly, !dailyActive],
+    ]) {
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
     }
+    els.comparePanels.daily.panel.hidden = !dailyActive;
+    els.comparePanels.monthly.panel.hidden = dailyActive;
+    if (focus) compareTabFor(mode).focus();
+  }
+
+  function applyCompareMode(mode, { focus = false } = {}) {
+    const rows = selectedRows();
     const columns = new Set();
     for (const row of rows) {
       for (const item of compareSeries(row, mode)) {
@@ -3214,43 +3430,53 @@
       sortKey: null,
       direction: -1,
     };
-    const compareTable = els.compareDialog.querySelector('.compare-table');
-    if (compareTable) {
-      compareTable.style.minInlineSize = `${78 + rows.length * 120}px`;
+    for (const table of els.compareDialog.querySelectorAll('.compare-table')) {
+      table.style.minInlineSize = `${78 + rows.length * 120}px`;
     }
     const desiredWidth = 78 + rows.length * 138 + 48;
     els.compareDialog.style.inlineSize = `min(${Math.min(
       1180,
       Math.max(400, desiredWidth),
     )}px, calc(100vw - 28px))`;
-    els.compareDialogTitle.textContent = mode === 'daily' ? '日涨幅对比' : '月涨幅对比';
-    els.compareDialogMeta.textContent = `已选 ${rows.length} 只基金 · 点击左侧日期/月份排列基金`;
-    els.compareNote.textContent =
-      mode === 'daily'
-        ? '左侧为日期、上方为基金；日涨跌幅来自最近 30 个交易日，缺失显示“—”。点击左侧日期可按该日涨跌幅排列基金。'
-        : '左侧为月份、上方为基金；月度涨跌幅按自然月的日涨跌幅复利计算，最多展示最近 12 个月，当前月可能只包含部分交易日。点击左侧月份可按该月涨跌幅排列基金。';
-    els.compareCaption.textContent =
-      mode === 'daily' ? '基金日涨跌幅对比' : '基金月度涨跌幅对比';
+    els.compareDialogMeta.textContent = `已选 ${rows.length} 只基金 · 点击左侧${
+      mode === 'daily' ? '日期' : '月份'
+    }排列基金`;
+    setCompareTab(mode);
     renderCompareDialog();
+    if (focus) compareTabFor(mode).focus();
+  }
+
+  function openCompareDialog(mode) {
+    const rows = selectedRows();
+    if (rows.length < 2) {
+      showMessage('请先点击基金行选择至少 2 只基金，再进行对比。', 'info');
+      return;
+    }
+    const nextMode = mode === 'monthly' ? 'monthly' : 'daily';
+    applyCompareMode(nextMode);
     if (!els.compareDialog.open) els.compareDialog.showModal();
+    compareTabFor(nextMode).focus();
   }
 
   function renderCompareDialog() {
     const { mode, columns, fundOrder, sortKey, direction } = state.compare;
+    const ui = els.comparePanels[mode];
     const rowsByCode = new Map(selectedRows().map((row) => [row.code, row]));
     const funds = fundOrder
       .map((code) => rowsByCode.get(code))
       .filter(Boolean);
 
-    els.compareEmpty.hidden = true;
-    els.compareTableWrap.hidden = columns.length === 0 || funds.length === 0;
+    ui.empty.hidden = true;
+    ui.wrap.hidden = columns.length === 0 || funds.length === 0;
     if (!columns.length || !funds.length) {
-      els.compareEmpty.hidden = false;
-      els.compareEmpty.textContent = '所选基金没有可对比的历史涨跌幅数据。';
-      els.compareHead.replaceChildren();
-      els.compareBody.replaceChildren();
+      ui.empty.hidden = false;
+      ui.empty.textContent = '所选基金没有可对比的历史涨跌幅数据。';
+      ui.head.replaceChildren();
+      ui.body.replaceChildren();
+      ui.panel.tabIndex = 0;
       return;
     }
+    ui.panel.removeAttribute('tabindex');
 
     const headRow = el('tr');
     const corner = el('th', 'compare-date-head compare-corner', '日期');
@@ -3266,7 +3492,7 @@
       );
       headRow.append(th);
     }
-    els.compareHead.replaceChildren(headRow);
+    ui.head.replaceChildren(headRow);
 
     const body = document.createDocumentFragment();
     for (const key of columns) {
@@ -3307,11 +3533,12 @@
       }
       body.append(tr);
     }
-    els.compareBody.replaceChildren(body);
+    ui.body.replaceChildren(body);
   }
 
   function reorderCompareColumns(key, direction) {
     const { mode } = state.compare;
+    const ui = els.comparePanels[mode];
     const rows = selectedRows().slice().sort((a, b) => {
       const va = compareValue(a, key, mode);
       const vb = compareValue(b, key, mode);
@@ -3323,7 +3550,7 @@
     const order = rows.map((row) => row.code);
     state.compare.fundOrder = order;
 
-    const headerRow = els.compareHead.querySelector('tr');
+    const headerRow = ui.head.querySelector('tr');
     const headerCells = new Map(
       [...headerRow.querySelectorAll('th[data-compare-fund]')].map((th) => [
         th.dataset.compareFund,
@@ -3337,7 +3564,7 @@
     }
     headerRow.append(headFragment);
 
-    for (const tr of els.compareBody.querySelectorAll('tr[data-compare-date]')) {
+    for (const tr of ui.body.querySelectorAll('tr[data-compare-date]')) {
       const cells = new Map(
         [...tr.querySelectorAll('td[data-compare-fund]')].map((td) => [
           td.dataset.compareFund,
@@ -3352,7 +3579,7 @@
       tr.append(rowFragment);
     }
 
-    for (const button of els.compareBody.querySelectorAll(
+    for (const button of ui.body.querySelectorAll(
       'button[data-compare-sort-date]',
     )) {
       const active = button.dataset.compareSortDate === key;
@@ -3434,6 +3661,135 @@
       els.noteSave.disabled = false;
       els.noteDelete.disabled = false;
       els.noteSave.textContent = label;
+    }
+  }
+
+  function sectorDialogRow() {
+    return (
+      state.rows.find(
+        (row) => row.code === els.sectorDialog.dataset.code,
+      ) || null
+    );
+  }
+
+  function showSectorDialog(code) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    if (!row || categoryOf(row) !== 'stock') return;
+    els.sectorDialog.dataset.code = code;
+    els.sectorDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    els.sectorDialogMeta.textContent = [row.code, row.type, row.company]
+      .filter(Boolean)
+      .join(' · ');
+
+    const autoMatch = sectorMatch({ ...row, sectorOverride: null });
+    const autoLabel = autoMatch.theme?.label || '其他股基';
+    const autoBasis = sectorBasisText(autoMatch);
+    const manual = String(row.sectorOverride || '').trim();
+    let selected = '';
+    let manualLabel = '';
+    if (manual === 'other' || manual === '其他股基') {
+      selected = 'other';
+      manualLabel = '其他股基';
+    } else if (manual) {
+      const manualTheme = SECTOR_DEFS.find(
+        (theme) => theme.id === manual || theme.label === manual,
+      );
+      if (manualTheme) {
+        selected = manualTheme.id;
+        manualLabel = manualTheme.label;
+      }
+    }
+
+    const options = document.createDocumentFragment();
+    const autoOption = el('option', null, `自动归类（${autoLabel}）`);
+    autoOption.value = '';
+    options.append(autoOption);
+    for (const theme of SECTOR_DEFS) {
+      const option = el('option', null, theme.label);
+      option.value = theme.id;
+      options.append(option);
+    }
+    const otherOption = el('option', null, '其他股基（强制兜底）');
+    otherOption.value = 'other';
+    options.append(otherOption);
+    els.sectorSelect.replaceChildren(options);
+    els.sectorSelect.value = selected;
+
+    if (manualLabel) {
+      els.sectorDialogHint.textContent = `当前手动指定为「${manualLabel}」。自动规则会归为「${autoLabel}」（${autoBasis}）；选择“自动归类”可恢复。`;
+    } else if (manual) {
+      els.sectorDialogHint.textContent = `当前手动值「${manual}」无法识别，已回退到自动规则「${autoLabel}」（${autoBasis}）。`;
+    } else {
+      els.sectorDialogHint.textContent = `当前为自动归类「${autoLabel}」（${autoBasis}）。手动选择后将优先于自动规则。`;
+    }
+    els.sectorMessage.textContent = '';
+    els.sectorSave.disabled = false;
+    els.sectorSave.textContent = '保存设置';
+    els.sectorSelect.disabled = false;
+    els.sectorCancel.disabled = false;
+    els.sectorDialogClose.disabled = false;
+    if (!els.sectorDialog.open) els.sectorDialog.showModal();
+    window.setTimeout(() => {
+      if (els.sectorDialog.open) els.sectorSelect.focus();
+    }, 0);
+  }
+
+  async function saveSector() {
+    const row = sectorDialogRow();
+    if (!row || els.sectorSave.disabled) return;
+    const sector = els.sectorSelect.value;
+    const label = els.sectorSave.textContent;
+    els.sectorSave.disabled = true;
+    els.sectorSelect.disabled = true;
+    els.sectorCancel.disabled = true;
+    els.sectorDialogClose.disabled = true;
+    els.sectorSave.textContent = '保存中…';
+    els.sectorMessage.textContent = '';
+    try {
+      const response = await fetch(
+        `/api/sectors/${encodeURIComponent(row.code)}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ sector }),
+        },
+      );
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* ignore */
+      }
+      if (!response.ok) {
+        throw new Error(data?.error || `保存板块分类失败（HTTP ${response.status}）`);
+      }
+      row.sectorOverride = data?.sector || null;
+      const savedLabel =
+        row.sectorOverride === 'other' || row.sectorOverride === '其他股基'
+          ? '其他股基'
+          : sectorLabel(row.sectorOverride) || row.sectorOverride;
+      els.sectorDialog.close();
+      renderTable();
+      renderSummary();
+      showMessage(
+        row.sectorOverride
+          ? `已将板块分类设为「${savedLabel}」。`
+          : '已恢复板块分类自动归类。',
+        'success',
+      );
+    } catch (err) {
+      els.sectorMessage.textContent =
+        err.message || '保存板块分类失败，请稍后重试。';
+    } finally {
+      els.sectorSave.disabled = false;
+      els.sectorSelect.disabled = false;
+      els.sectorCancel.disabled = false;
+      els.sectorDialogClose.disabled = false;
+      els.sectorSave.textContent = label;
     }
   }
 
@@ -3727,7 +4083,7 @@
       renderTable();
       renderSummary();
       showMessage(
-        `已批量移除 ${removedCodes.length} 只基金，并清理关联的购买记录、标记和备注。`,
+        `已批量移除 ${removedCodes.length} 只基金，并清理关联的购买记录、标记、备注和板块分类设置。`,
         'info',
       );
     } catch (err) {
@@ -3764,6 +4120,7 @@
         cleared.purchases ? '购买记录' : '',
         cleared.marks ? '标记' : '',
         cleared.note ? '备注' : '',
+        cleared.sector ? '板块分类设置' : '',
       ].filter(Boolean);
       showMessage(
         `已从自选中移除 ${code}${clearedBits.length ? `，并清理${clearedBits.join('、')}` : ''}。`,
@@ -3935,11 +4292,10 @@
     setCategory(button.dataset.category);
   });
 
-  els.stockThemeSelect.addEventListener('change', () => {
-    state.stockTheme = els.stockThemeSelect.value;
-    if (state.stockTheme) state.category = 'stock';
-    renderTable();
-    renderSummary();
+  els.sectorFilters.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-sector]');
+    if (!button || !els.sectorFilters.contains(button)) return;
+    toggleSectorFilter(button.dataset.sector);
   });
 
   els.primaryThemeFilters.addEventListener('click', (event) => {
@@ -4012,7 +4368,7 @@
   els.tbody.addEventListener('contextmenu', (event) => {
     const row = event.target.closest('#fundBody tr');
     if (!row || !els.tbody.contains(row)) return;
-    const code = row.querySelector('th.col-code')?.textContent.trim();
+    const code = row.querySelector('th.col-code')?.dataset.fundCode || '';
     if (!/^\d{6}$/.test(code || '')) return;
     event.preventDefault();
     hideTradePreview();
@@ -4043,14 +4399,26 @@
       toggleRowSelection(code);
       return;
     }
-    const compareAction = event.target.closest(
-      'button[data-row-action="compare-daily"], button[data-row-action="compare-monthly"]',
-    );
+    const compareAction = event.target.closest('button[data-row-action="compare"]');
     if (compareAction) {
-      const mode =
-        compareAction.dataset.rowAction === 'compare-daily' ? 'daily' : 'monthly';
-      closeRowMenu();
-      openCompareDialog(mode);
+      closeRowMenu({ restoreFocus: true });
+      openCompareDialog(state.compare.mode === 'monthly' ? 'monthly' : 'daily');
+      return;
+    }
+    const batchDeleteAction = event.target.closest(
+      'button[data-row-action="batch-delete"]',
+    );
+    if (batchDeleteAction) {
+      closeRowMenu({ restoreFocus: true });
+      showBatchDeleteDialog();
+      return;
+    }
+    const sectorAction = event.target.closest(
+      'button[data-row-action="sector"]',
+    );
+    if (sectorAction) {
+      closeRowMenu({ restoreFocus: true });
+      showSectorDialog(code);
       return;
     }
     const noteAction = event.target.closest('button[data-row-action="note"]');
@@ -4305,6 +4673,19 @@
     if (els.noteMessage.textContent) els.noteMessage.textContent = '';
   });
   els.noteDelete.addEventListener('click', () => saveNote({ remove: true }));
+  els.sectorDialogClose.addEventListener('click', () =>
+    els.sectorDialog.close(),
+  );
+  els.sectorCancel.addEventListener('click', () =>
+    els.sectorDialog.close(),
+  );
+  els.sectorForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    saveSector();
+  });
+  els.sectorSelect.addEventListener('change', () => {
+    if (els.sectorMessage.textContent) els.sectorMessage.textContent = '';
+  });
   els.removeDialogClose.addEventListener('click', () => els.removeDialog.close());
   els.removeCancel.addEventListener('click', () => els.removeDialog.close());
   els.removeConfirm.addEventListener('click', () => {
@@ -4322,6 +4703,27 @@
   els.batchDeleteCancel.addEventListener('click', () => els.batchDeleteDialog.close());
   els.batchDeleteConfirm.addEventListener('click', confirmBatchDelete);
   els.compareDialogClose.addEventListener('click', () => els.compareDialog.close());
+  els.compareTabs.addEventListener('click', (event) => {
+    const tab = event.target.closest('button[role="tab"]');
+    if (!tab || !els.compareTabs.contains(tab)) return;
+    const mode = tab === els.compareTabMonthly ? 'monthly' : 'daily';
+    if (state.compare.mode !== mode) applyCompareMode(mode, { focus: true });
+    else tab.focus();
+  });
+  els.compareTabs.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [els.compareTabDaily, els.compareTabMonthly];
+    event.preventDefault();
+    const currentIndex = tabs.indexOf(document.activeElement);
+    let nextIndex = currentIndex;
+    if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = tabs.length - 1;
+    else if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    else nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    const mode = tabs[nextIndex] === els.compareTabMonthly ? 'monthly' : 'daily';
+    if (state.compare.mode !== mode) applyCompareMode(mode, { focus: true });
+    else tabs[nextIndex].focus();
+  });
   const handleCompareSortClick = (event) => {
     const button = event.target.closest('button[data-compare-sort-date]');
     if (!button) return;
@@ -4334,8 +4736,7 @@
     }
     reorderCompareColumns(key, state.compare.direction);
   };
-  els.compareHead.addEventListener('click', handleCompareSortClick);
-  els.compareBody.addEventListener('click', handleCompareSortClick);
+  els.compareDialog.addEventListener('click', handleCompareSortClick);
   els.aiDialogClose.addEventListener('click', () => els.aiDialog.close());
   els.holdingsDialogClose.addEventListener('click', () => els.holdingsDialog.close());
   els.holdingsDialog.addEventListener('close', () => {
@@ -4385,6 +4786,7 @@
       els.compareDialog,
       els.holdingsDialog,
       els.valuationDialog,
+      els.sectorDialog,
     ]) {
       let pressedOutside = false;
       dialog.addEventListener('pointerdown', (event) => {

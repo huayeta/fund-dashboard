@@ -4,5 +4,6 @@ data/watchlist.json
 data/purchases.json
 data/marks.json
 data/notes.json
+data/sectors.json
 *.log
 .DS_Store

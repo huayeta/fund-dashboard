@@ -24,6 +24,12 @@ const {
   serializeNotes,
 } = require('./lib/notes');
 const {
+  SectorInputError,
+  normalizeSector,
+  normalizeSectors,
+  serializeSectors,
+} = require('./lib/sectors');
+const {
   PurchaseInputError,
   formatLocalDateTime,
   normalizePurchaseInput,
@@ -84,6 +90,7 @@ const WATCHLIST_FILE = path.join(DATA_DIR, 'watchlist.json');
 const PURCHASES_FILE = path.join(DATA_DIR, 'purchases.json');
 const MARKS_FILE = path.join(DATA_DIR, 'marks.json');
 const NOTES_FILE = path.join(DATA_DIR, 'notes.json');
+const SECTORS_FILE = path.join(DATA_DIR, 'sectors.json');
 
 const DEFAULT_CODES = [
   '025687',
@@ -373,6 +380,7 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
       trade: null,
       relatedThemes: [],
       primaryTheme: null,
+      sectorOverride: null,
       aiSummary: null,
       marks: [],
       note: null,
@@ -666,6 +674,59 @@ async function handleNoteDelete(req, res, code) {
   sendJson(res, 200, { code, note: null, removed: existed });
 }
 
+// ---------------------------------------------------------------------------
+// 板块分类手动覆盖持久化
+// ---------------------------------------------------------------------------
+
+let sectorOverrides = Object.create(null);
+let sectorsPersistChain = Promise.resolve();
+
+async function loadSectors() {
+  try {
+    const raw = await fsp.readFile(SECTORS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    sectorOverrides = normalizeSectors(parsed?.sectors ?? parsed);
+  } catch (err) {
+    if (err.code !== 'ENOENT') logError('读取板块分类覆盖失败，将使用自动归类', err);
+    sectorOverrides = Object.create(null);
+  }
+}
+
+function saveSectors() {
+  const snapshot = serializeSectors(sectorOverrides);
+  sectorsPersistChain = sectorsPersistChain
+    .then(async () => {
+      await fsp.mkdir(DATA_DIR, { recursive: true });
+      await fsp.writeFile(SECTORS_FILE, snapshot, 'utf8');
+    })
+    .catch((err) => logError('写入板块分类覆盖失败', err));
+  return sectorsPersistChain;
+}
+
+async function handleSectorPut(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const body = await readJsonBody(req);
+  let sector;
+  try {
+    sector = normalizeSector(body?.sector);
+  } catch (err) {
+    if (err instanceof SectorInputError) throw new HttpError(400, err.message);
+    throw err;
+  }
+  if (sector) sectorOverrides[code] = sector;
+  else delete sectorOverrides[code];
+  await saveSectors();
+  sendJson(res, 200, { code, sector: sectorOverrides[code] || null });
+}
+
+async function handleSectorDelete(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const existed = Boolean(sectorOverrides[code]);
+  delete sectorOverrides[code];
+  if (existed) await saveSectors();
+  sendJson(res, 200, { code, sector: null, removed: existed });
+}
+
 function readJsonBody(req, limit = 16 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -749,6 +810,7 @@ async function handleFunds(req, res, url) {
           trade: null,
           relatedThemes: [],
           primaryTheme: null,
+          sectorOverride: null,
           aiSummary: null,
           marks: [],
           note: null,
@@ -792,6 +854,7 @@ async function handleFunds(req, res, url) {
     row.purchase = purchases[row.code] || null;
     row.marks = fundMarks[row.code] || [];
     row.note = fundNotes[row.code] || null;
+    row.sectorOverride = sectorOverrides[row.code] || null;
   }
 
   sendJson(res, 200, {
@@ -1013,16 +1076,19 @@ async function handleWatchlistRemove(req, res, code) {
     purchases: Boolean(purchases[code]),
     marks: Boolean(fundMarks[code]),
     note: Boolean(fundNotes[code]),
+    sector: Boolean(sectorOverrides[code]),
   };
   delete purchases[code];
   delete fundMarks[code];
   delete fundNotes[code];
+  delete sectorOverrides[code];
   fundStates.delete(code);
 
   const writes = [];
   if (cleared.purchases) writes.push(savePurchases());
   if (cleared.marks) writes.push(saveMarks());
   if (cleared.note) writes.push(saveNotes());
+  if (cleared.sector) writes.push(saveSectors());
   if (writes.length) await Promise.all(writes);
 
   sendJson(res, 200, {
@@ -1054,7 +1120,7 @@ async function handleWatchlistBatchRemove(req, res) {
     await saveWatchlist();
   }
 
-  const cleared = { purchases: [], marks: [], notes: [] };
+  const cleared = { purchases: [], marks: [], notes: [], sectors: [] };
   for (const code of codes) {
     if (purchases[code]) {
       delete purchases[code];
@@ -1068,12 +1134,17 @@ async function handleWatchlistBatchRemove(req, res) {
       delete fundNotes[code];
       cleared.notes.push(code);
     }
+    if (sectorOverrides[code]) {
+      delete sectorOverrides[code];
+      cleared.sectors.push(code);
+    }
     fundStates.delete(code);
   }
   const writes = [];
   if (cleared.purchases.length) writes.push(savePurchases());
   if (cleared.marks.length) writes.push(saveMarks());
   if (cleared.notes.length) writes.push(saveNotes());
+  if (cleared.sectors.length) writes.push(saveSectors());
   if (writes.length) await Promise.all(writes);
 
   sendJson(res, 200, { codes: watchlist, removed, cleared });
@@ -1172,6 +1243,23 @@ async function handleApi(req, res, url, pathname) {
       const code = notesMatch[1];
       if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
       return sendJson(res, 200, { code, note: fundNotes[code] || null });
+    }
+    throw new HttpError(405, '不支持的请求方法');
+  }
+
+  if (pathname === '/api/sectors') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return sendJson(res, 200, { sectors: sectorOverrides });
+  }
+
+  const sectorMatch = /^\/api\/sectors\/([^/]+)$/.exec(pathname);
+  if (sectorMatch) {
+    if (req.method === 'PUT') return handleSectorPut(req, res, sectorMatch[1]);
+    if (req.method === 'DELETE') return handleSectorDelete(req, res, sectorMatch[1]);
+    if (req.method === 'GET') {
+      const code = sectorMatch[1];
+      if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+      return sendJson(res, 200, { code, sector: sectorOverrides[code] || null });
     }
     throw new HttpError(405, '不支持的请求方法');
   }
@@ -1295,12 +1383,13 @@ async function start() {
   await loadPurchases();
   await loadMarks();
   await loadNotes();
+  await loadSectors();
   const server = createServer();
   server.listen(PORT, HOST, () => {
     console.log(`基金数据看板已启动：http://${HOST}:${PORT}`);
     console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 6 个数据接口，无需先启动 3000 端口）');
     console.log(
-      `自选基金 ${watchlist.length} 只，购买记录 ${Object.keys(purchases).length} 只，标记 ${Object.keys(fundMarks).length} 只，备注 ${Object.keys(fundNotes).length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`,
+      `自选基金 ${watchlist.length} 只，购买记录 ${Object.keys(purchases).length} 只，标记 ${Object.keys(fundMarks).length} 只，备注 ${Object.keys(fundNotes).length} 只，板块分类设置 ${Object.keys(sectorOverrides).length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`,
     );
   });
   startScheduler();

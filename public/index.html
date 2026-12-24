@@ -236,17 +236,17 @@
           </p>
         </div>
 
-        <div class="stock-theme-filter-bar" id="stockThemeBar">
-          <label class="stock-theme-filter-label" for="stockThemeSelect">股基主题</label>
-          <select
-            class="stock-theme-select"
-            id="stockThemeSelect"
-            aria-describedby="stockThemeHint"
-          >
-            <option value="">全部股基主题</option>
-          </select>
-          <p class="stock-theme-hint" id="stockThemeHint">
-            按唯一最相关主题归类，每只基金只归入一个分类。
+        <div class="sector-filter-bar" id="sectorBar">
+          <span class="sector-filter-label" id="sectorFilterLabel">板块分类</span>
+          <div
+            class="sector-filters"
+            id="sectorFilters"
+            role="group"
+            aria-labelledby="sectorFilterLabel"
+            aria-describedby="sectorHint"
+          ></div>
+          <p class="sector-hint" id="sectorHint">
+            按最相关主题归入板块，每只基金只归入一个板块；未匹配的归入“其他股基”。
           </p>
         </div>
 
@@ -301,7 +301,7 @@
 
         <div class="selection-bar" id="selectionBar" hidden>
           <span class="selection-summary" id="selectionSummary" role="status" aria-live="polite"></span>
-          <span class="selection-hint">点击行可多选，右键可对比日涨幅/月涨幅</span>
+          <span class="selection-hint">点击行可多选，右键可对比或批量删除</span>
           <button type="button" class="selection-clear selection-batch-delete" id="batchDeleteBtn">
             批量删除
           </button>
@@ -317,7 +317,7 @@
         >
           <table id="fundTable">
             <caption id="fund-table-caption" class="visually-hidden">
-              自选基金：持有状态、代码、名称、连涨连跌、新浪估值、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3
+              自选基金：持有状态、代码（含板块分类）、名称、连涨连跌、新浪估值、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3
               月、近 6 月、近 1 年涨幅（各涨幅含当前自选内同分类排名）、标准差、资产配置与特色数据、
               券种分类、净值日期、卖出费档位与购买记录；持有基金可记录多笔购买时间
             </caption>
@@ -595,7 +595,7 @@
             <strong>当日净值火苗</strong>：本地时间 15:00 及以后，如果基金净值日期已经更新为当天，名称后会内联显示 🔥。
           </li>
           <li>
-            <strong>基金对比</strong>：点击基金行的非按钮区域可多选，也可用列表右上角“全选”选中当前筛选结果；右键菜单可打开日涨幅对比或月涨幅对比；对比表左侧为日期/月份、上方为基金，基金名可换行，红涨绿跌；点击左侧日期/月份可按该列涨幅排列基金。
+            <strong>基金对比</strong>：点击基金行的非按钮区域可多选，也可用列表右上角“全选”选中当前筛选结果；右键菜单可打开统一的涨幅对比弹窗，弹窗内用“日涨幅/月涨幅”Tab 切换；对比表左侧为日期/月份、上方为基金，基金名可换行，红涨绿跌；点击左侧日期/月份可按该列涨幅排列基金。
           </li>
           <li>
             <strong>相关主题</strong>：名称下方的主题标签可点击，点击后高亮并筛选具有该主题的基金，再次点击取消；可选多个主题（“或”关系），表格上方会显示当前主题筛选条。AI 秒懂优先取持仓报告摘要，缺失时使用天天基金 AI 基金解读兜底。
@@ -878,6 +878,48 @@
     </dialog>
 
     <dialog
+      class="growth-dialog sector-dialog"
+      id="sectorDialog"
+      aria-labelledby="sectorDialogTitle"
+      aria-describedby="sectorDialogHint"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">板块分类</p>
+            <h1 id="sectorDialogTitle">设置板块分类</h1>
+            <p class="growth-dialog-meta" id="sectorDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="sectorDialogClose"
+            aria-label="关闭板块分类设置"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <form class="sector-form" id="sectorForm" action="#" method="post">
+          <label for="sectorSelect">归类方式</label>
+          <select id="sectorSelect" name="sector"></select>
+          <p class="sector-dialog-hint" id="sectorDialogHint"></p>
+          <p class="sector-dialog-message" id="sectorMessage" role="status" aria-live="polite"></p>
+          <div class="sector-actions">
+            <button type="button" class="btn sector-cancel" id="sectorCancel">取消</button>
+            <button type="submit" class="btn btn-primary" id="sectorSave">保存设置</button>
+          </div>
+        </form>
+
+        <p class="growth-dialog-note">
+          手动设置保存在本机 <code>data/sectors.json</code>，优先于名称和主主题的自动匹配；选择“自动归类”可恢复自动规则。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog
       class="growth-dialog remove-dialog"
       id="removeDialog"
       aria-labelledby="removeDialogTitle"
@@ -988,7 +1030,7 @@
         <header class="growth-dialog-head">
           <div>
             <p class="growth-dialog-kicker">基金对比</p>
-            <h1 id="compareDialogTitle">日涨幅对比</h1>
+            <h1 id="compareDialogTitle">基金涨幅对比</h1>
             <p class="growth-dialog-meta" id="compareDialogMeta"></p>
           </div>
           <button
@@ -1002,16 +1044,68 @@
           </button>
         </header>
 
-        <div class="compare-table-wrap" id="compareTableWrap">
-          <table class="compare-table">
-            <caption id="compareCaption" class="visually-hidden">基金涨跌幅对比</caption>
-            <thead id="compareHead"></thead>
-            <tbody id="compareBody"></tbody>
-          </table>
+        <div class="compare-tabs" id="compareTabs" role="tablist" aria-label="对比周期">
+          <button
+            type="button"
+            class="compare-tab"
+            id="compareTabDaily"
+            role="tab"
+            aria-selected="true"
+            tabindex="0"
+          >
+            日涨幅
+          </button>
+          <button
+            type="button"
+            class="compare-tab"
+            id="compareTabMonthly"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            月涨幅
+          </button>
         </div>
-        <p class="compare-empty" id="compareEmpty" hidden></p>
 
-        <p class="growth-dialog-note" id="compareNote"></p>
+        <section
+          class="compare-panel"
+          id="comparePanelDaily"
+          role="tabpanel"
+          aria-labelledby="compareTabDaily"
+          tabindex="0"
+        >
+          <div class="compare-table-wrap" id="compareTableWrapDaily">
+            <table class="compare-table">
+              <caption id="compareCaptionDaily" class="visually-hidden">基金日涨跌幅对比</caption>
+              <thead id="compareHeadDaily"></thead>
+              <tbody id="compareBodyDaily"></tbody>
+            </table>
+          </div>
+          <p class="compare-empty" id="compareEmptyDaily" hidden></p>
+          <p class="growth-dialog-note" id="compareNoteDaily">
+            左侧为日期、上方为基金；日涨跌幅来自最近 30 个交易日，缺失显示“—”。点击左侧日期可按该日涨跌幅排列基金。
+          </p>
+        </section>
+
+        <section
+          class="compare-panel"
+          id="comparePanelMonthly"
+          role="tabpanel"
+          aria-labelledby="compareTabMonthly"
+          hidden
+        >
+          <div class="compare-table-wrap" id="compareTableWrapMonthly">
+            <table class="compare-table">
+              <caption id="compareCaptionMonthly" class="visually-hidden">基金月度涨跌幅对比</caption>
+              <thead id="compareHeadMonthly"></thead>
+              <tbody id="compareBodyMonthly"></tbody>
+            </table>
+          </div>
+          <p class="compare-empty" id="compareEmptyMonthly" hidden></p>
+          <p class="growth-dialog-note" id="compareNoteMonthly">
+            左侧为月份、上方为基金；月度涨跌幅按自然月的日涨跌幅复利计算，最多展示最近 12 个月，当前月可能只包含部分交易日。点击左侧月份可按该月涨跌幅排列基金。
+          </p>
+        </section>
       </div>
     </dialog>
 
