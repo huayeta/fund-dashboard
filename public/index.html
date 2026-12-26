@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="/styles.css" />
     <script src="/ranking.js" defer></script>
     <script src="/purchase-calc.js" defer></script>
+    <script src="/top-stocks.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -246,7 +247,7 @@
             aria-describedby="sectorHint"
           ></div>
           <p class="sector-hint" id="sectorHint">
-            按最相关主题归入板块，每只基金只归入一个板块；未匹配的归入“其他股基”。
+            按最相关主题归入板块，每只基金只归入一个板块；名称后的数字是该板块基金的新浪估值涨跌只数（↑ 涨、↓ 跌），上涨多的板块排在前面，未匹配的归入“其他股基”。
           </p>
         </div>
 
@@ -307,6 +308,24 @@
           </button>
           <button type="button" class="selection-clear" id="clearSelection">清除选择</button>
         </div>
+
+        <section
+          class="top-stocks"
+          id="topStocks"
+          aria-labelledby="topStocksTitle"
+          aria-describedby="topStocksMeta"
+          hidden
+        >
+          <div class="top-stocks-head">
+            <div class="top-stocks-head-main">
+              <h2 id="topStocksTitle">筛选股基重仓 Top 10</h2>
+              <p class="top-stocks-meta" id="topStocksMeta"></p>
+            </div>
+            <p class="top-stocks-status" id="topStocksStatus" role="status" aria-live="polite"></p>
+          </div>
+          <ol class="top-stocks-list" id="topStocksList"></ol>
+          <p class="top-stocks-empty" id="topStocksEmpty" hidden></p>
+        </section>
 
         <div
           class="table-wrapper"
