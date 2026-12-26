@@ -17,6 +17,7 @@ const {
   streakSummary,
   extractAllocation,
   extractBondAllocation,
+  extractBondDuration,
   extractHoldings,
   extractTradeInfo,
   extractHighlight,
@@ -283,6 +284,64 @@ test('extractBondAllocation 取最新报告期并映射券种分类', () => {
   assert.equal(extractBondAllocation({ fundBondInvestDistri: [] }), null);
   assert.equal(extractBondAllocation({}), null);
   assert.equal(extractBondAllocation(undefined), null);
+});
+
+test('extractBondDuration 取最新真实久期与测算久期并按报告期去重', () => {
+  const duration = extractBondDuration({
+    data: {
+      bondDuration: {
+        duration: 10.8255462585,
+        rankingPercentile: '98%',
+        calDate: '2026-12-25',
+      },
+      choiceDuration: [
+        {
+          REPOAT_DATE: '2026-06-30 00:00:00',
+          DURATION: 9.317947053553,
+          SIMILAR_RANK: 61,
+          SIMILAR_NUM: 2313,
+        },
+        {
+          REPOAT_DATE: '2026-06-30 00:00:00',
+          DURATION: 9.317947053553,
+          SIMILAR_RANK: 62,
+          SIMILAR_NUM: 2313,
+        },
+        {
+          REPOAT_DATE: '2025-12-31 00:00:00',
+          DURATION: 3.327404261316,
+          SIMILAR_RANK: 703,
+          SIMILAR_NUM: 2351,
+        },
+        { REPOAT_DATE: 'bad-date', DURATION: 9.9 },
+      ],
+    },
+  });
+  assert.deepEqual(duration.estimated, {
+    value: 10.8255462585,
+    date: '2026-12-25',
+    percentile: '98%',
+  });
+  assert.deepEqual(duration.real, {
+    date: '2026-06-30',
+    value: 9.317947053553,
+    rank: 61,
+    total: 2313,
+  });
+  assert.deepEqual(
+    duration.history.map((item) => item.date),
+    ['2026-06-30', '2025-12-31'],
+  );
+
+  assert.deepEqual(
+    extractBondDuration({
+      data: {
+        bondDuration: { duration: null, calDate: '', rankingPercentile: '' },
+        choiceDuration: [],
+      },
+    }),
+    null,
+  );
 });
 
 test('extractHoldings 提取重仓股票和重仓债券并清洗字段', () => {

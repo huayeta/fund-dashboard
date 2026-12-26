@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const {
   buildRow,
+  extractBondDuration,
   extractDailyHistory,
   extractFundInterpretation,
   normalizeHistory,
@@ -45,6 +46,7 @@ const CACHE_TTL_MS = Number(process.env.CACHE_TTL_MS || 5 * 60 * 1000);
 const OVERVIEW_TTL_MS = Number(process.env.OVERVIEW_TTL_MS || 6 * 60 * 60 * 1000);
 const POSITION_TTL_MS = Number(process.env.POSITION_TTL_MS || 24 * 60 * 60 * 1000);
 const AI_TTL_MS = Number(process.env.AI_TTL_MS || 6 * 60 * 60 * 1000);
+const DURATION_TTL_MS = Number(process.env.DURATION_TTL_MS || 30 * 60 * 1000);
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 20000);
 const FUND_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.FUND_CONCURRENCY || 4)));
 const MAX_WATCHLIST = Math.max(1, Math.min(400, Number(process.env.MAX_WATCHLIST || 400)));
@@ -71,7 +73,7 @@ const AUTO_CHECK_TIMES = new Set(
     .filter((value) => /^\d{2}:\d{2}$/.test(value)),
 );
 
-// TiantianFundApi 中用到的六个数据接口已迁入 lib/tiantian.js；另加一个 AI 基金解读兜底接口。
+// TiantianFundApi 中的六个数据接口和债券久期接口已迁入 lib/tiantian.js；另加一个 AI 基金解读兜底接口。
 const tiantian = createTiantianClient({ timeoutMs: UPSTREAM_TIMEOUT_MS });
 const holidayCalendar = createHolidayCalendar({ timeoutMs: 5000 });
 const UPSTREAM_CALLS = Object.freeze({
@@ -79,6 +81,7 @@ const UPSTREAM_CALLS = Object.freeze({
   jjxqy2: tiantian.getFundPosition, // 持仓与资产配置
   fundMNHisNetList: tiantian.getFundHistory, // 历史净值
   fundSearch: tiantian.searchFunds, // 基金搜索联想
+  bondDuration: tiantian.getBondDuration, // 债券久期
   myQQStock: tiantian.getStockQuotes, // 腾讯股票行情（批量实时涨跌）
   mySinaFundValuation: tiantian.getSinaFundValuations, // 新浪基金估值（批量）
   fundInterpretationV2: tiantian.getFundInterpretation, // AI 秒懂基金兜底
@@ -374,6 +377,7 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
       growthRank: { m1: null, m3: null, m6: null, y1: null },
       allocation: null,
       bondAllocation: null,
+      bondDuration: null,
       holdings: null,
       sinaValuation: null,
       highlight: null,
@@ -391,6 +395,21 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
 
   if (!row.available && warnings.length === 0) {
     warnings.push('未找到该基金的数据，请检查基金代码');
+  }
+  if (row.category === 'bond') {
+    try {
+      const duration = await fetchUpstream(
+        'bondDuration',
+        { code, choiceFilter: `(SECURITY_CODE="${code}")` },
+        {
+          force: forceAll || needsFullRefresh,
+          ttl: DURATION_TTL_MS,
+        },
+      );
+      row.bondDuration = extractBondDuration(duration);
+    } catch {
+      // 久期是可选补充数据；失败时保持 null，不影响基金主数据。
+    }
   }
   if (!row.aiSummary) {
     try {
@@ -804,6 +823,7 @@ async function handleFunds(req, res, url) {
           growthRank: { m1: null, m3: null, m6: null, y1: null },
           allocation: null,
           bondAllocation: null,
+          bondDuration: null,
           holdings: null,
           sinaValuation: null,
           highlight: null,
@@ -1387,7 +1407,7 @@ async function start() {
   const server = createServer();
   server.listen(PORT, HOST, () => {
     console.log(`基金数据看板已启动：http://${HOST}:${PORT}`);
-    console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 6 个数据接口，无需先启动 3000 端口）');
+    console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 7 个数据接口，无需先启动 3000 端口）');
     console.log(
       `自选基金 ${watchlist.length} 只，购买记录 ${Object.keys(purchases).length} 只，标记 ${Object.keys(fundMarks).length} 只，备注 ${Object.keys(fundNotes).length} 只，板块分类设置 ${Object.keys(sectorOverrides).length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`,
     );

@@ -161,6 +161,30 @@ test('getFundHistory 用 POST 表单调用 fundMNHisNetList 并透传分页参�
   assert.equal(form.deviceid, DEVICE_ID);
 });
 
+test('getBondDuration 用 GET 传递基金代码与 choiceFilter', async () => {
+  const data = {
+    data: {
+      bondDuration: { duration: 10.8, rankingPercentile: '98%', calDate: '2026-12-25' },
+      choiceDuration: [],
+    },
+    success: true,
+  };
+  const { client, calls } = mockClient(data);
+  const result = await client.getBondDuration({ code: '519942' });
+
+  assert.deepEqual(result, data);
+  const { url, init } = calls[0];
+  const parsed = new URL(url);
+  assert.equal(parsed.origin + parsed.pathname, ENDPOINTS.bondDuration);
+  assert.equal(init.method, 'GET');
+  assert.equal(init.body, undefined);
+  assert.equal(parsed.searchParams.get('code'), '519942');
+  assert.equal(parsed.searchParams.get('choiceFilter'), '(SECURITY_CODE="519942")');
+  assert.equal(parsed.searchParams.get('product'), null);
+  assert.equal(init.headers.Referer, 'https://fund.eastmoney.com/');
+  assert.equal(init.headers.validmark, VALIDMARK);
+});
+
 test('searchFunds 用 GET 查询串调用 fundSearch，中文关键词与公共参数正确编码', async () => {
   const data = { Datas: [{ CODE: '005827', NAME: '易方达蓝筹精选混合A' }], ErrCode: 0 };
   const { client, calls } = mockClient(data);

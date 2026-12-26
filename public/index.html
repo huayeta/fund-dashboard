@@ -346,7 +346,7 @@
             <caption id="fund-table-caption" class="visually-hidden">
               自选基金：持有状态、代码（含板块分类）、名称、连涨连跌、新浪估值、日涨幅、近 3 天、近 1 周、近 2 周、近 1 月、近 3
               月、近 6 月、近 1 年涨幅（各涨幅含当前自选内同分类排名）、标准差、资产配置与特色数据、
-              券种分类、净值日期、卖出费档位与购买记录；持有基金可记录多笔购买时间
+              券种分类、久期、净值日期、卖出费档位与购买记录；持有基金可记录多笔购买时间
             </caption>
             <thead>
               <tr>
@@ -507,6 +507,29 @@
                       data-sort="bondCredit"
                       aria-label="按信用债占净值比排序"
                       title="信用债：按占净值比排序；点击切换降序/升序，空值置底"
+                    ></button>
+                  </span>
+                </th>
+                <th
+                  scope="col"
+                  class="col-duration"
+                  title="真实久期来自基金定期报告披露的利率敏感性数据；测算久期由债券净值走势拟合，存在一定误差"
+                >
+                  <span class="col-duration-label">久期</span>
+                  <span class="bond-sort-buttons">
+                    <button
+                      type="button"
+                      class="sort-btn sort-btn-sub"
+                      data-sort="bondDurationReal"
+                      aria-label="按真实久期排序"
+                      title="真实久期：按年数排序；点击切换降序/升序，空值置底"
+                    ></button>
+                    <button
+                      type="button"
+                      class="sort-btn sort-btn-sub"
+                      data-sort="bondDurationEstimated"
+                      aria-label="按测算久期排序"
+                      title="测算久期：按年数排序；点击切换降序/升序，空值置底"
                     ></button>
                   </span>
                 </th>
@@ -1165,6 +1188,45 @@
         <p class="growth-dialog-note">
           重仓股票与重仓债券取自基金最近一期定期报告披露的持仓明细，仅列示前十大重仓证券或可披露的债券持仓；合计为弹窗列示证券占净值比之和，不等于基金全部持仓。打开弹窗时会实时请求腾讯行情获取重仓股票涨跌，行情可能延迟或缺失。债券类型按上游 <code>BONDTYPE</code>（1 信用债、2 利率债、3 可转债、4 其他、5 同业存单）映射。数据可能滞后于最新净值报告期，不构成投资建议，请以基金定期报告为准。
         </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog duration-dialog"
+      id="durationDialog"
+      aria-labelledby="durationDialogTitle"
+      aria-describedby="durationDialogIntro"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">债券久期</p>
+            <h1 id="durationDialogTitle">久期</h1>
+            <p class="growth-dialog-meta" id="durationDialogMeta"></p>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="durationDialogClose"
+            aria-label="关闭久期详情"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+
+        <p class="duration-intro" id="durationDialogIntro">
+          久期可简单理解为投资债券的时长。<strong>久期越长，债券收益越高，对利率敏感度越高</strong>，波动越大。
+        </p>
+        <div class="duration-cards" id="durationDialogCards"></div>
+        <p class="duration-footnote">
+          真实久期根据基金(半)年报中披露的利率敏感性数据得出。测算久期通过对债券净值走势拟合得到，存在一定误差。
+        </p>
+        <section class="duration-history" id="durationHistorySection" aria-labelledby="durationHistoryTitle">
+          <h2 id="durationHistoryTitle">历史数据</h2>
+          <ol class="duration-history-list" id="durationHistoryList"></ol>
+        </section>
       </div>
     </dialog>
 

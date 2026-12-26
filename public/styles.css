@@ -1440,6 +1440,18 @@ thead th {
   white-space: nowrap;
 }
 
+#fundTable thead th {
+  position: relative;
+  top: var(--fund-sticky-top, 0px);
+  z-index: 5;
+}
+
+#fundTable.has-sticky-header thead th {
+  box-shadow:
+    0 2px 0 var(--border-strong),
+    0 6px 12px rgba(15, 23, 42, 0.12);
+}
+
 thead th.col-num {
   text-align: right;
 }
@@ -1559,6 +1571,72 @@ th.col-bond {
   padding-inline: 4px;
   white-space: nowrap;
   vertical-align: middle;
+}
+
+th.col-duration {
+  min-inline-size: 96px;
+  padding-inline: 4px;
+}
+
+.col-duration-label {
+  display: inline;
+  margin-inline-end: 2px;
+  font-size: 0.68rem;
+}
+
+.duration-summary {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 24px;
+  margin: -3px 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.duration-summary:hover,
+.duration-summary:focus-visible {
+  background: var(--surface-hover);
+}
+
+.duration-summary:hover .duration-value {
+  color: var(--accent-strong);
+}
+
+.duration-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.duration-stack {
+  display: grid;
+  gap: 2px;
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.duration-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.duration-key {
+  color: var(--muted);
+  font-size: 0.66rem;
+}
+
+.duration-value {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .col-bond-label {
@@ -3795,6 +3873,115 @@ tbody td.col-owned {
   line-height: 1.6;
 }
 
+.duration-dialog {
+  inline-size: min(560px, calc(100vw - 28px));
+}
+
+.duration-intro {
+  margin-block-start: 16px;
+  color: var(--text-2);
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+.duration-intro strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.duration-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-block-start: 14px;
+}
+
+.duration-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.duration-card-title {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.duration-card-value {
+  margin-block-start: 4px;
+  color: var(--text);
+  font-size: 1.4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.duration-card-update,
+.duration-card-extra {
+  margin-block-start: 4px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.duration-card-extra {
+  margin-block-start: 2px;
+  font-size: 0.72rem;
+}
+
+.duration-footnote {
+  margin-block-start: 14px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.6;
+}
+
+.duration-history {
+  margin-block-start: 16px;
+}
+
+.duration-history h2 {
+  margin-block-end: 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.duration-history-list {
+  display: grid;
+  gap: 4px;
+  max-block-size: 180px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.duration-history-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 8px;
+  border-block-end: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+
+.duration-history-date {
+  color: var(--muted);
+}
+
+.duration-history-value {
+  margin-inline-start: auto;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.duration-history-rank {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
 .holdings-dialog {
   inline-size: min(820px, calc(100vw - 28px));
   container: holdings-dialog / inline-size;
@@ -4544,6 +4731,7 @@ tbody td.col-owned {
   /* 复杂单元格：左侧标签，右侧内容不铺满整行 */
   tbody td.col-alloc-feature > .alloc-feature-combined,
   tbody td.col-bond > .bond-summary,
+  tbody td.col-duration > .duration-summary,
   tbody td.col-navdate > .nav-date-stack,
   tbody td.col-streak > .streak-stack {
     flex: 0 1 auto;
@@ -4552,6 +4740,7 @@ tbody td.col-owned {
   }
 
   tbody td.col-bond,
+  tbody td.col-duration,
   tbody td.col-alloc-feature,
   tbody td.col-trade {
     align-items: flex-start;
@@ -4803,6 +4992,10 @@ tbody td.col-owned {
 
   .top-stocks-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .duration-cards {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .holding-metrics {

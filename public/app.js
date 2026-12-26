@@ -181,6 +181,12 @@
     holdingsDialogMeta: document.getElementById('holdingsDialogMeta'),
     holdingsDialogBody: document.getElementById('holdingsDialogBody'),
     holdingsDialogClose: document.getElementById('holdingsDialogClose'),
+    durationDialog: document.getElementById('durationDialog'),
+    durationDialogMeta: document.getElementById('durationDialogMeta'),
+    durationDialogCards: document.getElementById('durationDialogCards'),
+    durationDialogClose: document.getElementById('durationDialogClose'),
+    durationHistorySection: document.getElementById('durationHistorySection'),
+    durationHistoryList: document.getElementById('durationHistoryList'),
     valuationDialog: document.getElementById('valuationDialog'),
     valuationDialogTitle: document.getElementById('valuationDialogTitle'),
     valuationDialogMeta: document.getElementById('valuationDialogMeta'),
@@ -779,6 +785,16 @@
     if (key === 'bondCredit') {
       return isNum(row.bondAllocation?.credit) ? row.bondAllocation.credit : null;
     }
+    if (key === 'bondDurationReal') {
+      return isNum(row.bondDuration?.real?.value)
+        ? row.bondDuration.real.value
+        : null;
+    }
+    if (key === 'bondDurationEstimated') {
+      return isNum(row.bondDuration?.estimated?.value)
+        ? row.bondDuration.estimated.value
+        : null;
+    }
     const value = row.growth ? row.growth[key] : null;
     return isNum(value) ? value : null;
   }
@@ -1157,6 +1173,89 @@
       button.append(el('span', 'na', '暂无数据'));
     }
     td.append(button);
+    return td;
+  }
+
+  function formatDurationYears(value) {
+    if (!isNum(value)) return '—';
+    return `${value.toFixed(2)}年`;
+  }
+
+  function durationReportLabel(date) {
+    const month = String(date || '').slice(5, 7);
+    if (month === '06') return '半年报';
+    if (month === '12') return '年报';
+    return '定期报告';
+  }
+
+  function makeDurationCell(row) {
+    const td = el('td', 'col-duration');
+    td.dataset.label = '久期';
+    const duration = row.bondDuration;
+    if (row.category !== 'bond' || !duration) {
+      const empty = el('span', 'na', '—');
+      if (row.category === 'bond') empty.title = '暂无久期数据';
+      td.append(empty);
+      return td;
+    }
+
+    const stack = el('div', 'duration-stack');
+    const titles = [];
+    if (duration.real) {
+      const titleBits = [
+        `真实久期 ${formatPlain(duration.real.value)} 年`,
+        duration.real.date
+          ? `${duration.real.date}（${durationReportLabel(duration.real.date)}）`
+          : '',
+        isNum(duration.real.rank) && isNum(duration.real.total)
+          ? `同类排名 ${formatPlain(duration.real.rank, 0)}/${formatPlain(
+              duration.real.total,
+              0,
+            )}`
+          : '',
+      ].filter(Boolean);
+      const item = el('div', 'duration-row');
+      item.title = titleBits.join(' · ');
+      item.append(
+        el('span', 'duration-key', '真实'),
+        el('span', 'duration-value', formatDurationYears(duration.real.value)),
+      );
+      stack.append(item);
+      titles.push(titleBits.join(' · '));
+    }
+    if (duration.estimated) {
+      const titleBits = [
+        `测算久期 ${formatPlain(duration.estimated.value)} 年`,
+        duration.estimated.date || '',
+        duration.estimated.percentile
+          ? `同类百分位 ${duration.estimated.percentile}`
+          : '',
+      ].filter(Boolean);
+      const item = el('div', 'duration-row');
+      item.title = titleBits.join(' · ');
+      item.append(
+        el('span', 'duration-key', '测算'),
+        el(
+          'span',
+          'duration-value',
+          formatDurationYears(duration.estimated.value),
+        ),
+      );
+      stack.append(item);
+      titles.push(titleBits.join(' · '));
+    }
+    if (!stack.children.length) {
+      td.append(el('span', 'na', '—'));
+      return td;
+    }
+    const summary = el('button', 'duration-summary');
+    summary.type = 'button';
+    summary.dataset.durationCode = row.code;
+    summary.setAttribute('aria-haspopup', 'dialog');
+    summary.setAttribute('aria-controls', 'durationDialog');
+    summary.title = `${titles.join('；')}。点击查看久期详情。`;
+    summary.append(stack);
+    td.append(summary);
     return td;
   }
 
@@ -1654,6 +1753,7 @@
     tr.append(makeStdDevCell(row));
     tr.append(makeAllocationFeatureCell(row));
     tr.append(makeBondAllocationCell(row.bondAllocation, row));
+    tr.append(makeDurationCell(row));
 
     const navTd = el('td', 'col-navdate');
     navTd.dataset.label = '净值日期';
@@ -1687,7 +1787,7 @@
   function makeStateRow(badge, title, description, action) {
     const tr = el('tr', 'state-row');
     const td = el('td');
-    td.colSpan = 20;
+    td.colSpan = 21;
     const box = el('div', 'empty-state');
     const icon = el('span', 'empty-badge', badge);
     icon.setAttribute('aria-hidden', 'true');
@@ -1709,7 +1809,7 @@
     for (let i = 0; i < rowCount; i++) {
       const tr = el('tr', 'skeleton-row');
       const td = el('td');
-      td.colSpan = 20;
+      td.colSpan = 21;
       const cells = el('div', 'skeleton-cells');
       for (let j = 0; j < 8; j++) cells.append(el('span', 'skeleton-bar'));
       td.append(cells);
@@ -2385,6 +2485,32 @@
     updateSelectionUi();
     updateTableSub(rows);
     renderTopStocks();
+    scheduleFundStickyHeaderUpdate();
+  }
+
+  let fundStickyHeaderFrame = 0;
+
+  function updateFundStickyHeader() {
+    fundStickyHeaderFrame = 0;
+    const table = els.table;
+    const wrapper = els.wrapper;
+    if (!table?.tHead || !wrapper) return;
+    if (window.getComputedStyle(table.tHead).display === 'none') {
+      table.style.removeProperty('--fund-sticky-top');
+      table.classList.remove('has-sticky-header');
+      return;
+    }
+    const headHeight = table.tHead.getBoundingClientRect().height;
+    const wrapperTop = wrapper.getBoundingClientRect().top;
+    const limit = Math.max(0, wrapper.clientHeight - headHeight);
+    const offset = Math.max(0, Math.min(-wrapperTop, limit));
+    table.style.setProperty('--fund-sticky-top', `${offset}px`);
+    table.classList.toggle('has-sticky-header', offset > 0.5);
+  }
+
+  function scheduleFundStickyHeaderUpdate() {
+    if (fundStickyHeaderFrame) return;
+    fundStickyHeaderFrame = window.requestAnimationFrame(updateFundStickyHeader);
   }
 
   function renderSummary() {
@@ -3607,6 +3733,92 @@
     renderHoldingsDialog(row);
     if (!els.holdingsDialog.open) els.holdingsDialog.showModal();
     loadStockQuotes(row);
+  }
+
+  function makeDurationCard({ label, value, date, extraText }) {
+    const card = el('article', 'duration-card');
+    card.append(
+      el('h2', 'duration-card-title', label),
+      el('p', 'duration-card-value', formatDurationYears(value)),
+      el(
+        'p',
+        'duration-card-update',
+        date
+          ? `更新时间 ${date}${label === '真实久期' ? `(${durationReportLabel(date)})` : ''}`
+          : '更新时间 —',
+      ),
+    );
+    if (extraText) card.append(el('p', 'duration-card-extra', extraText));
+    return card;
+  }
+
+  let durationDialogTrigger = null;
+
+  function showDurationDialog(code, trigger = null) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    const duration = row?.bondDuration;
+    if (!row || !duration) return;
+    durationDialogTrigger = trigger;
+    els.durationDialogMeta.textContent = [row.name || row.code, row.code]
+      .filter(Boolean)
+      .join(' · ');
+    const cards = document.createDocumentFragment();
+    if (duration.real) {
+      const extraText =
+        isNum(duration.real.rank) && isNum(duration.real.total)
+          ? `同类排名 ${formatPlain(duration.real.rank, 0)}/${formatPlain(
+              duration.real.total,
+              0,
+            )}`
+          : '';
+      cards.append(
+        makeDurationCard({
+          label: '真实久期',
+          value: duration.real.value,
+          date: duration.real.date,
+          extraText,
+        }),
+      );
+    }
+    if (duration.estimated) {
+      cards.append(
+        makeDurationCard({
+          label: '测算久期',
+          value: duration.estimated.value,
+          date: duration.estimated.date,
+          extraText: duration.estimated.percentile
+            ? `同类百分位 ${duration.estimated.percentile}`
+            : '',
+        }),
+      );
+    }
+    els.durationDialogCards.replaceChildren(cards);
+    const history = Array.isArray(duration.history) ? duration.history : [];
+    els.durationHistorySection.hidden = history.length === 0;
+    els.durationHistoryList.replaceChildren();
+    if (history.length) {
+      const fragment = document.createDocumentFragment();
+      for (const item of history) {
+        const li = el('li', 'duration-history-item');
+        li.append(
+          el('span', 'duration-history-date', item.date),
+          el('span', 'duration-history-value', formatDurationYears(item.value)),
+        );
+        if (isNum(item.rank) && isNum(item.total)) {
+          li.append(
+            el(
+              'span',
+              'duration-history-rank',
+              `同类排名 ${formatPlain(item.rank, 0)}/${formatPlain(item.total, 0)}`,
+            ),
+          );
+        }
+        fragment.append(li);
+      }
+      els.durationHistoryList.replaceChildren(fragment);
+    }
+    if (!els.durationDialog.open) els.durationDialog.showModal();
   }
 
   function formatStockQuoteTime(value) {
@@ -4952,6 +5164,11 @@
       showHoldingsDialog(holdingsButton.dataset.holdingsCode);
       return;
     }
+    const durationButton = event.target.closest('button[data-duration-code]');
+    if (durationButton && els.tbody.contains(durationButton)) {
+      showDurationDialog(durationButton.dataset.durationCode, durationButton);
+      return;
+    }
     const valuationButton = event.target.closest('button[data-valuation-code]');
     if (valuationButton && els.tbody.contains(valuationButton)) {
       showValuationDialog(valuationButton.dataset.valuationCode);
@@ -5048,6 +5265,8 @@
   window.addEventListener('scroll', handleTradePreviewScroll, { capture: true, passive: true });
   window.addEventListener('resize', hideTradePreview);
   window.addEventListener('blur', hideTradePreview);
+  window.addEventListener('scroll', scheduleFundStickyHeaderUpdate, { passive: true });
+  window.addEventListener('resize', scheduleFundStickyHeaderUpdate);
 
   document.addEventListener('pointerdown', (event) => {
     if (!els.rowMenu.hidden && !els.rowMenu.contains(event.target)) {
@@ -5228,6 +5447,12 @@
   els.compareDialog.addEventListener('click', handleCompareSortClick);
   els.aiDialogClose.addEventListener('click', () => els.aiDialog.close());
   els.holdingsDialogClose.addEventListener('click', () => els.holdingsDialog.close());
+  els.durationDialogClose.addEventListener('click', () => els.durationDialog.close());
+  els.durationDialog.addEventListener('close', () => {
+    const trigger = durationDialogTrigger;
+    durationDialogTrigger = null;
+    if (trigger && trigger.isConnected) trigger.focus();
+  });
   els.holdingsDialog.addEventListener('close', () => {
     stockQuoteSeq += 1;
     if (stockQuoteController) {
@@ -5274,6 +5499,7 @@
       els.batchDeleteDialog,
       els.compareDialog,
       els.holdingsDialog,
+      els.durationDialog,
       els.valuationDialog,
       els.sectorDialog,
     ]) {
