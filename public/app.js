@@ -1769,25 +1769,13 @@
     tr.append(makeTradeCell(row, purchaseView));
     tr.append(makePurchaseRecordsCell(row, purchaseView));
 
-    const actionTd = el('td', 'col-action');
-    actionTd.dataset.label = '操作';
-    const removeBtn = el('button', 'btn-remove', '移除');
-    removeBtn.type = 'button';
-    removeBtn.dataset.removeCode = row.code;
-    removeBtn.setAttribute(
-      'aria-label',
-      `从自选中移除 ${row.name || row.code}（${row.code}）`,
-    );
-    actionTd.append(removeBtn);
-    tr.append(actionTd);
-
     return tr;
   }
 
   function makeStateRow(badge, title, description, action) {
     const tr = el('tr', 'state-row');
     const td = el('td');
-    td.colSpan = 21;
+    td.colSpan = 20;
     const box = el('div', 'empty-state');
     const icon = el('span', 'empty-badge', badge);
     icon.setAttribute('aria-hidden', 'true');
@@ -1809,7 +1797,7 @@
     for (let i = 0; i < rowCount; i++) {
       const tr = el('tr', 'skeleton-row');
       const td = el('td');
-      td.colSpan = 21;
+      td.colSpan = 20;
       const cells = el('div', 'skeleton-cells');
       for (let j = 0; j < 8; j++) cells.append(el('span', 'skeleton-bar'));
       td.append(cells);
