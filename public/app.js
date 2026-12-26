@@ -7,6 +7,7 @@
     filter: '',
     category: 'all',
     sector: '',
+    stockFilter: null,
     primaryThemeFilter: '',
     ownedOnly: false,
     markFilter: new Set(),
@@ -71,6 +72,9 @@
     clearSelection: document.getElementById('clearSelection'),
     batchDeleteBtn: document.getElementById('batchDeleteBtn'),
     selectAllBtn: document.getElementById('selectAllBtn'),
+    stockHoldingFilterBar: document.getElementById('stockHoldingFilterBar'),
+    stockHoldingFilterValue: document.getElementById('stockHoldingFilterValue'),
+    clearStockHoldingFilter: document.getElementById('clearStockHoldingFilter'),
     topStocks: document.getElementById('topStocks'),
     topStocksMeta: document.getElementById('topStocksMeta'),
     topStocksList: document.getElementById('topStocksList'),
@@ -642,7 +646,20 @@
     );
   }
 
-  function getFilteredRows() {
+  function rowHoldsStock(row, code) {
+    const stocks = Array.isArray(row?.holdings?.stocks)
+      ? row.holdings.stocks
+      : [];
+    return stocks.some((stock) => String(stock?.code || '').trim() === code);
+  }
+
+  function stockHoldingFilterLabel() {
+    if (!state.stockFilter) return '';
+    const { code, name } = state.stockFilter;
+    return `重仓股票「${name ? `${name} ${code}` : code}」`;
+  }
+
+  function getFilteredRows({ ignoreStockFilter = false } = {}) {
     const rows = getCategoryFilteredRows();
     let filtered = rows;
     if (state.ownedOnly) {
@@ -658,6 +675,11 @@
           ? !theme
           : theme === state.primaryThemeFilter;
       });
+    }
+    if (state.stockFilter && !ignoreStockFilter) {
+      filtered = filtered.filter((row) =>
+        rowHoldsStock(row, state.stockFilter.code),
+      );
     }
     if (state.markFilter.size) {
       filtered = filtered.filter((row) =>
@@ -681,6 +703,7 @@
       Boolean(filterTokens().length) ||
       state.category !== 'all' ||
       Boolean(state.sector) ||
+      Boolean(state.stockFilter) ||
       Boolean(state.primaryThemeFilter) ||
       state.ownedOnly ||
       state.markFilter.size > 0 ||
@@ -863,6 +886,7 @@
     const sectorLabelText = state.sector
       ? `板块分类「${sectorLabel(state.sector)}」`
       : '';
+    const stockHoldingLabelText = stockHoldingFilterLabel();
     const primaryThemeLabelText = primaryThemeFilterLabel();
     const activeFilters = hasActiveFilters();
     if (!total) {
@@ -873,6 +897,7 @@
       const conditions = [
         categoryLabel ? `${categoryLabel}分类` : '',
         sectorLabelText,
+        stockHoldingLabelText,
         primaryThemeLabelText,
         state.ownedOnly ? '只看持有' : '',
         query ? `搜索“${query}”` : '',
@@ -885,6 +910,7 @@
     const scope = [
       categoryLabel,
       sectorLabelText,
+      stockHoldingLabelText,
       primaryThemeLabelText,
       state.ownedOnly ? '只看持有' : '',
       query ? `搜索“${query}”` : '',
@@ -2021,6 +2047,7 @@
     if (state.category === category) return;
     state.category = category;
     state.sector = '';
+    state.stockFilter = null;
     renderTable();
     renderSummary();
     const activeButton = els.categoryFilters.querySelector(`button[data-category="${category}"]`);
@@ -2029,6 +2056,7 @@
 
   function applyFilter(value) {
     state.filter = value;
+    state.stockFilter = null;
     els.clearFilter.hidden = !String(value).trim();
     renderTable();
     renderSummary();
@@ -2042,6 +2070,7 @@
 
   function toggleMarkFilter(key) {
     if (!MARK_DEFS.some((mark) => mark.key === key)) return;
+    state.stockFilter = null;
     if (state.markFilter.has(key)) state.markFilter.delete(key);
     else state.markFilter.add(key);
     renderTable();
@@ -2049,6 +2078,7 @@
   }
 
   function clearMarkFilter() {
+    state.stockFilter = null;
     state.markFilter.clear();
     renderTable();
     renderSummary();
@@ -2059,6 +2089,7 @@
   function toggleThemeFilter(name) {
     const theme = String(name || '').trim();
     if (!theme) return;
+    state.stockFilter = null;
     if (state.themeFilter.has(theme)) state.themeFilter.delete(theme);
     else state.themeFilter.add(theme);
     renderTable();
@@ -2076,6 +2107,7 @@
   }
 
   function clearThemeFilter() {
+    state.stockFilter = null;
     state.themeFilter.clear();
     renderTable();
     renderSummary();
@@ -2085,6 +2117,7 @@
 
   function toggleSectorFilter(value) {
     const next = String(value || '');
+    state.stockFilter = null;
     if (!next || state.sector === next) {
       state.sector = '';
     } else {
@@ -2100,6 +2133,7 @@
   }
 
   function clearSectorFilter() {
+    state.stockFilter = null;
     state.sector = '';
     renderTable();
     renderSummary();
@@ -2107,8 +2141,56 @@
     if (allButton) allButton.focus();
   }
 
+  function renderStockHoldingFilterBar() {
+    const active =
+      Boolean(state.stockFilter) &&
+      (state.category === 'all' || state.category === 'stock');
+    els.stockHoldingFilterBar.hidden = !active;
+    if (!active) {
+      els.stockHoldingFilterValue.textContent = '';
+      return;
+    }
+    const { code, name } = state.stockFilter;
+    els.stockHoldingFilterValue.textContent = name
+      ? `${name} ${code}`
+      : code;
+  }
+
+  function toggleStockHoldingFilter(code, name) {
+    const next = String(code || '').trim();
+    if (!next) return;
+    if (state.stockFilter?.code === next) {
+      state.stockFilter = null;
+    } else {
+      state.stockFilter = { code: next, name: String(name || '').trim() };
+    }
+    renderTable();
+    renderSummary();
+    const target = [...els.topStocksList.querySelectorAll(
+      'button[data-top-stock-code]',
+    )].find((button) => button.dataset.topStockCode === next);
+    if (target) target.focus({ preventScroll: true });
+    else if (state.stockFilter) els.clearStockHoldingFilter.focus();
+  }
+
+  function clearStockHoldingFilter() {
+    state.stockFilter = null;
+    renderTable();
+    renderSummary();
+    const first = els.topStocksList.querySelector('button[data-top-stock-code]');
+    if (first) {
+      first.focus();
+      return;
+    }
+    const activeButton =
+      els.categoryFilters.querySelector('button[data-category="stock"]') ||
+      els.categoryFilters.querySelector('button[data-category="all"]');
+    if (activeButton) activeButton.focus();
+  }
+
   function togglePrimaryThemeFilter(value) {
     const next = String(value || '');
+    state.stockFilter = null;
     if (!next || state.primaryThemeFilter === next) {
       state.primaryThemeFilter = '';
     } else {
@@ -2123,6 +2205,7 @@
   }
 
   function clearPrimaryThemeFilter() {
+    state.stockFilter = null;
     state.primaryThemeFilter = '';
     renderTable();
     renderSummary();
@@ -2135,6 +2218,7 @@
     state.filter = '';
     state.category = 'all';
     state.sector = '';
+    state.stockFilter = null;
     state.primaryThemeFilter = '';
     state.markFilter.clear();
     state.themeFilter.clear();
@@ -2152,6 +2236,7 @@
     renderPrimaryThemeFilters();
     renderMarkFilters();
     renderThemeFilterBar();
+    renderStockHoldingFilterBar();
     renderSortStats();
     const rows = getSortedRows();
     els.tbody.replaceChildren();
@@ -2165,7 +2250,26 @@
       const sectorLabelText = state.sector
         ? `板块分类「${sectorLabel(state.sector)}」`
         : '';
-      if (state.rows.length && state.themeFilter.size) {
+      const stockLabel = stockHoldingFilterLabel();
+      if (state.rows.length && state.stockFilter) {
+        const conditions = [
+          query ? `搜索“${query}”` : '',
+          categoryLabel ? `“${categoryLabel}”分类` : '',
+          sectorLabelText,
+          primaryLabel,
+          markLabel ? `标记 ${markLabel}` : '',
+          themeLabel ? `主题“${themeLabel}”` : '',
+          stockLabel,
+        ].filter(Boolean);
+        els.tbody.append(
+          makeStateRow(
+            '◎',
+            '没有持有该重仓股票的基金',
+            `当前没有同时符合${conditions.join('、')}的自选基金，可以取消重仓股票筛选或调整搜索/分类/标记。`,
+            { label: '取消重仓股票筛选', onClick: clearStockHoldingFilter },
+          ),
+        );
+      } else if (state.rows.length && state.themeFilter.size) {
         const conditions = [
           query ? `搜索“${query}”` : '',
           categoryLabel ? `“${categoryLabel}”分类` : '',
@@ -2173,6 +2277,7 @@
           primaryLabel,
           markLabel ? `标记 ${markLabel}` : '',
           `主题“${themeLabel}”`,
+          stockLabel,
         ].filter(Boolean);
         els.tbody.append(
           makeStateRow(
@@ -2189,6 +2294,7 @@
           sectorLabelText,
           primaryLabel,
           `标记 ${markLabel}`,
+          stockLabel,
         ].filter(Boolean);
         els.tbody.append(
           makeStateRow(
@@ -2205,6 +2311,7 @@
           sectorLabelText,
           state.ownedOnly ? '只看持有' : '',
           primaryLabel,
+          stockLabel,
         ].filter(Boolean);
         els.tbody.append(
           makeStateRow(
@@ -2220,6 +2327,7 @@
           categoryLabel ? `“${categoryLabel}”分类` : '',
           sectorLabelText,
           state.ownedOnly ? '只看持有' : '',
+          stockLabel,
         ].filter(Boolean);
         els.tbody.append(
           makeStateRow(
@@ -3651,7 +3759,16 @@
   }
 
   function makeTopStockItem(item, index) {
-    const li = el('li', 'top-stock-item');
+    const li = el('li', 'top-stock-entry');
+    const card = el('button', 'top-stock-item');
+    card.type = 'button';
+    card.dataset.topStockCode = item.code;
+    card.dataset.topStockName = item.name || item.code;
+    const selected = state.stockFilter?.code === item.code;
+    card.setAttribute('aria-pressed', String(selected));
+    card.title = selected
+      ? '再次点击取消按该重仓股票筛选'
+      : '点击筛选持有该重仓股票的基金';
     const line = el('div', 'top-stock-line');
     const rank = el('span', 'top-stock-rank', String(index + 1));
     rank.setAttribute('aria-hidden', 'true');
@@ -3677,7 +3794,8 @@
       item.weight,
     )}`;
     sub.append(weight, el('span', 'top-stock-funds', `${item.funds} 只`));
-    li.append(line, sub);
+    card.append(line, sub);
+    li.append(card);
     return li;
   }
 
@@ -3690,7 +3808,7 @@
   }
 
   function renderTopStocks() {
-    const stockRows = getFilteredRows().filter(
+    const stockRows = getFilteredRows({ ignoreStockFilter: true }).filter(
       (row) => categoryOf(row) === 'stock',
     );
     const aggregator =
@@ -3701,12 +3819,20 @@
       return;
     }
     const result = aggregator.aggregateTopStocks(stockRows, 10);
+    const matchedStockRows = state.stockFilter
+      ? getFilteredRows().filter((row) => categoryOf(row) === 'stock')
+      : stockRows;
     stopTopStocksQuotes({ clearStatus: true });
     els.topStocks.hidden = false;
     const meta = [
-      `当前筛选 ${stockRows.length} 只股基`,
+      state.stockFilter
+        ? `来源 ${stockRows.length} 只股基`
+        : `当前筛选 ${stockRows.length} 只股基`,
       `${result.fundsWithHoldings} 只有重仓数据`,
     ];
+    if (state.stockFilter) {
+      meta.push(`其中 ${matchedStockRows.length} 只持有该股`);
+    }
     if (result.uniqueCount) meta.push(`共 ${result.uniqueCount} 只重仓股票`);
     if (result.reportDates.length === 1) {
       meta.push(`报告期 ${result.reportDates[0]}`);
@@ -3718,6 +3844,7 @@
       );
     }
     meta.push('按合计占净值比排序');
+    meta.push('点击股票可筛选持有基金');
     els.topStocksMeta.textContent = meta.join(' · ');
     els.topStocksList.replaceChildren();
     if (!result.items.length) {
@@ -4655,8 +4782,19 @@
     togglePrimaryThemeFilter(button.dataset.primaryTheme);
   });
 
+  els.topStocksList.addEventListener('click', (event) => {
+    const card = event.target.closest('button[data-top-stock-code]');
+    if (!card || !els.topStocksList.contains(card)) return;
+    toggleStockHoldingFilter(
+      card.dataset.topStockCode,
+      card.dataset.topStockName,
+    );
+  });
+  els.clearStockHoldingFilter.addEventListener('click', clearStockHoldingFilter);
+
   els.ownedFilter.addEventListener('click', () => {
     state.ownedOnly = !state.ownedOnly;
+    state.stockFilter = null;
     renderTable();
     renderSummary();
   });
