@@ -655,7 +655,7 @@
             和 <code>riskInfo</code>。列表以“30天免”等字样概括免赎回费的持有期限，悬停或聚焦可在左侧预览各档费率，点击标签查看完整规则；费率与限购会随基金公告、持有期限和销售渠道变化，交易前请以基金合同及销售平台页面为准。
           </li>
           <li>
-            <strong>持有与购买记录</strong>：勾选表格最前方的“持有”后记录购买日期与时分秒，可添加多笔；记录保存在本机，不会上传，也不请求上游。15:00 前买入按当日确认，15:00 及以后按次日确认；遇周末顺延，法定节假日未单独处理。持有天数按确认日到今天的自然日差计算，确认当天为第 0 天。每笔份额分别套用卖出规则中的持有期限档位，表格“购买记录 / 赎回费”列逐笔显示购买时间、下一档与免手续费时间，弹窗逐笔显示确认日、当前档位、下一档与免手续费天数。不同费率档位使用不同颜色，绿色为 0%。取消“持有”勾选会清空该基金的全部购买记录，请谨慎操作。
+            <strong>持有与购买记录</strong>：勾选表格最前方的“持有”后记录购买日期与时分秒，可添加多笔；记录保存在本机，不会上传，也不请求上游。15:00 前买入按当日确认，15:00 及以后按次日确认；遇周末顺延，法定节假日未单独处理。持有天数按确认日到今天的自然日差计算，确认当天为第 0 天。每笔份额分别套用卖出规则中的持有期限档位，表格“购买记录 / 赎回费”列逐笔显示购买时间、下一档与免手续费时间，弹窗逐笔显示确认日、当前档位、下一档与免手续费天数。不同费率档位使用不同颜色，绿色为 0%。取消“持有”勾选或清空记录前会先确认；确认后才清空该基金的全部购买记录，并保留基金自选。
           </li>
           <li>
             数据由看板内置数据源直接取自天天基金公开接口（抓取逻辑迁自 TiantianFundApi）；仅供学习研究，不构成投资建议。基金历史业绩不代表未来表现。
@@ -870,6 +870,41 @@
         <p class="growth-dialog-note">
           15:00 前买入按当日确认，15:00 及以后按次日确认；遇周末再顺延，法定节假日未单独处理。持有天数按确认日到今天计算，确认当天为第 0 天。赎回费档位来自基金概况的卖出规则，同一基金不同购买时间的份额分别计算。费率颜色越暖表示档位越高，绿色表示免赎回费。以上为近似计算，实际确认日、持有期与费用以基金合同、销售平台页面为准。
         </p>
+      </div>
+    </dialog>
+
+    <dialog
+      class="growth-dialog remove-dialog"
+      id="ownedRemoveDialog"
+      aria-labelledby="ownedRemoveDialogTitle"
+      aria-describedby="ownedRemoveDialogBody"
+      closedby="any"
+    >
+      <div class="growth-dialog-inner">
+        <header class="growth-dialog-head">
+          <div>
+            <p class="growth-dialog-kicker">取消持有</p>
+            <h1 id="ownedRemoveDialogTitle">确认取消持有该基金？</h1>
+          </div>
+          <button
+            type="button"
+            class="growth-dialog-close"
+            id="ownedRemoveDialogClose"
+            aria-label="关闭取消持有确认"
+            title="关闭"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </header>
+        <p class="remove-dialog-body" id="ownedRemoveDialogBody"></p>
+        <div class="remove-dialog-actions">
+          <button type="button" class="btn remove-cancel" id="ownedRemoveCancel" autofocus>
+            取消
+          </button>
+          <button type="button" class="btn btn-danger" id="ownedRemoveConfirm">
+            确认取消持有
+          </button>
+        </div>
       </div>
     </dialog>
 

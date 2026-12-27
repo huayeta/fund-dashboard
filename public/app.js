@@ -15,6 +15,7 @@
     selectedCodes: new Set(),
     compare: { mode: null, columns: [], fundOrder: [], sortKey: null, direction: -1 },
     removeTarget: null,
+    ownedRemoval: null,
     suggestions: [],
     activeSuggestion: -1,
     loading: false,
@@ -29,6 +30,7 @@
       stored: false,
       saving: false,
       saved: false,
+      suspended: false,
     },
     growth: {
       code: null,
@@ -164,6 +166,12 @@
     removeDialogClose: document.getElementById('removeDialogClose'),
     removeCancel: document.getElementById('removeCancel'),
     removeConfirm: document.getElementById('removeConfirm'),
+    ownedRemoveDialog: document.getElementById('ownedRemoveDialog'),
+    ownedRemoveDialogTitle: document.getElementById('ownedRemoveDialogTitle'),
+    ownedRemoveDialogBody: document.getElementById('ownedRemoveDialogBody'),
+    ownedRemoveDialogClose: document.getElementById('ownedRemoveDialogClose'),
+    ownedRemoveCancel: document.getElementById('ownedRemoveCancel'),
+    ownedRemoveConfirm: document.getElementById('ownedRemoveConfirm'),
     batchDeleteDialog: document.getElementById('batchDeleteDialog'),
     batchDeleteTitle: document.getElementById('batchDeleteTitle'),
     batchDeleteBody: document.getElementById('batchDeleteBody'),
@@ -3232,7 +3240,10 @@
     els.purchaseAt.value = now;
     setPurchaseFormMessage('');
     renderPurchaseDialog();
-    if (!els.purchaseDialog.open) els.purchaseDialog.showModal();
+    if (!els.purchaseDialog.open) {
+      els.purchaseDialog.showModal();
+      state.purchaseDialog.suspended = false;
+    }
     window.setTimeout(() => {
       if (els.purchaseDialog.open) els.purchaseAt.focus();
     }, 0);
@@ -3269,10 +3280,14 @@
     els.purchaseAt.focus();
   }
 
-  async function savePurchaseRecords() {
+  async function savePurchaseRecords({ removalConfirmed = false } = {}) {
     const dialogState = state.purchaseDialog;
     if (!dialogState.code || dialogState.saving) return;
     if (!dialogState.entries.length && !dialogState.stored) return;
+    if (!dialogState.entries.length && !removalConfirmed) {
+      showOwnedRemovalDialog(dialogState.code, 'purchase');
+      return;
+    }
     dialogState.saving = true;
     els.purchaseSave.disabled = true;
     els.purchaseSave.textContent = '保存中…';
@@ -3314,21 +3329,51 @@
     }
   }
 
-  async function setOwnedActive(code, active, checkbox) {
+  function resetOwnedRemovalDialog() {
+    els.ownedRemoveCancel.disabled = false;
+    els.ownedRemoveDialogClose.disabled = false;
+    els.ownedRemoveConfirm.disabled = false;
+    els.ownedRemoveConfirm.textContent = '确认取消持有';
+  }
+
+  function showOwnedRemovalDialog(code, source) {
     const row = state.rows.find((item) => item.code === code);
-    if (!row) return;
-    if (active) {
-      openPurchaseDialog(code);
-      return;
-    }
     const entries = ownedEntries(row);
-    if (!entries.length) {
-      checkbox.checked = false;
+    if (!entries.length) return;
+    const name = row.name || code;
+    state.ownedRemoval = { code, entryCount: entries.length, source, approved: false };
+    els.ownedRemoveDialogTitle.textContent = `取消持有“${name}”？`;
+    els.ownedRemoveDialogBody.textContent = `取消后将清空“${name}”（${code}）的全部 ${entries.length} 笔购买记录，且不可恢复。基金仍会保留在自选列表中。`;
+    resetOwnedRemovalDialog();
+    if (source === 'purchase' && els.purchaseDialog.open) {
+      // Chromium 的 Esc 关闭请求会同时传到下层模态框；先暂时关闭下层，取消后恢复其草稿。
+      state.purchaseDialog.suspended = true;
+      els.purchaseDialog.close();
+    }
+    if (!els.ownedRemoveDialog.open) els.ownedRemoveDialog.showModal();
+  }
+
+  async function confirmOwnedRemoval() {
+    const target = state.ownedRemoval;
+    if (!target || ownedRemovalBusy) return;
+    if (target.source === 'purchase') {
+      state.ownedRemoval = null;
+      els.ownedRemoveDialog.close();
+      await savePurchaseRecords({ removalConfirmed: true });
       return;
     }
-    checkbox.disabled = true;
+    const row = state.rows.find((item) => item.code === target.code);
+    if (!row) {
+      els.ownedRemoveDialog.close();
+      return;
+    }
+    ownedRemovalBusy = true;
+    els.ownedRemoveCancel.disabled = true;
+    els.ownedRemoveDialogClose.disabled = true;
+    els.ownedRemoveConfirm.disabled = true;
+    els.ownedRemoveConfirm.textContent = '正在取消…';
     try {
-      const response = await fetch(`/api/purchases/${encodeURIComponent(code)}`, {
+      const response = await fetch(`/api/purchases/${encodeURIComponent(target.code)}`, {
         method: 'DELETE',
         headers: { Accept: 'application/json' },
       });
@@ -3339,15 +3384,40 @@
         /* ignore */
       }
       if (!response.ok) throw new Error(data?.error || `更新失败（HTTP ${response.status}）`);
+      target.approved = true;
+      state.ownedRemoval = null;
       row.purchase = null;
+      els.ownedRemoveDialog.close();
       renderTable();
       renderSummary();
-      showMessage(`已取消 ${code} 的持有，并清空 ${entries.length} 笔购买记录。`, 'info');
+      const checkbox = els.tbody.querySelector(
+        `input[data-owned-code="${CSS.escape(target.code)}"]`,
+      );
+      if (checkbox) checkbox.focus();
+      showMessage(`已取消 ${target.code} 的持有，并清空 ${target.entryCount} 笔购买记录。`, 'info');
     } catch (err) {
-      checkbox.disabled = false;
-      checkbox.checked = true;
       showMessage(`更新持有状态失败：${err.message || '网络错误'}`, 'error');
+    } finally {
+      ownedRemovalBusy = false;
+      resetOwnedRemovalDialog();
     }
+  }
+
+  let ownedRemovalBusy = false;
+
+  function setOwnedActive(code, active, checkbox) {
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    if (active) {
+      openPurchaseDialog(code);
+      return;
+    }
+    if (!ownedEntries(row).length) {
+      checkbox.checked = false;
+      return;
+    }
+    checkbox.checked = false;
+    showOwnedRemovalDialog(code, 'checkbox');
   }
 
   function closeRowMenu({ restoreFocus = false } = {}) {
@@ -5523,9 +5593,10 @@
     renderPurchaseDialog();
     els.purchaseAt.focus();
   });
-  els.purchaseSave.addEventListener('click', savePurchaseRecords);
+  els.purchaseSave.addEventListener('click', () => savePurchaseRecords());
   els.purchaseDialog.addEventListener('close', () => {
     const dialogState = state.purchaseDialog;
+    if (dialogState.suspended) return;
     if (dialogState.code && !dialogState.saved) syncOwnedCheckbox(dialogState.code);
     state.purchaseDialog = {
       code: null,
@@ -5533,6 +5604,7 @@
       stored: false,
       saving: false,
       saved: false,
+      suspended: false,
     };
   });
   els.noteDialogClose.addEventListener('click', () => els.noteDialog.close());
@@ -5571,10 +5643,36 @@
   els.removeDialog.addEventListener('close', () => {
     state.removeTarget = null;
   });
+  els.ownedRemoveDialogClose.addEventListener('click', () => els.ownedRemoveDialog.close());
+  els.ownedRemoveCancel.addEventListener('click', () => els.ownedRemoveDialog.close());
+  els.ownedRemoveConfirm.addEventListener('click', confirmOwnedRemoval);
+  els.ownedRemoveDialog.addEventListener('close', () => {
+    const target = state.ownedRemoval;
+    state.ownedRemoval = null;
+    resetOwnedRemovalDialog();
+    const purchase = state.purchaseDialog;
+    if (purchase.suspended) {
+      purchase.suspended = false;
+      if (purchase.code && !purchase.saved && els.purchaseDialog.isConnected) {
+        renderPurchaseDialog();
+        els.purchaseDialog.showModal();
+        els.purchaseAt.focus();
+      }
+    }
+    if (!target || target.approved) return;
+    if (target.source === 'checkbox') {
+      const row = state.rows.find((item) => item.code === target.code);
+      const checkbox = els.tbody.querySelector(
+        `input[data-owned-code="${CSS.escape(target.code)}"]`,
+      );
+      if (checkbox) checkbox.checked = Boolean(row?.purchase?.active && ownedEntries(row).length);
+    }
+  });
   els.batchDeleteBtn.addEventListener('click', showBatchDeleteDialog);
   els.batchDeleteDialogClose.addEventListener('click', () => els.batchDeleteDialog.close());
   els.batchDeleteCancel.addEventListener('click', () => els.batchDeleteDialog.close());
   els.batchDeleteConfirm.addEventListener('click', confirmBatchDelete);
+  // 这些弹窗只负责清空草稿/关闭自身，不触发删除接口；取消后可以恢复购买记录编辑。
   els.compareDialogClose.addEventListener('click', () => els.compareDialog.close());
   els.compareTabs.addEventListener('click', (event) => {
     const tab = event.target.closest('button[role="tab"]');
@@ -5661,6 +5759,7 @@
       els.noteDialog,
       els.aiDialog,
       els.removeDialog,
+      els.ownedRemoveDialog,
       els.batchDeleteDialog,
       els.compareDialog,
       els.holdingsDialog,
