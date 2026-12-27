@@ -1452,6 +1452,10 @@ thead th {
     0 6px 12px rgba(15, 23, 42, 0.12);
 }
 
+#fundTable.is-valuation-hidden .col-valuation {
+  display: none;
+}
+
 thead th.col-num {
   text-align: right;
 }

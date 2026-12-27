@@ -1775,7 +1775,7 @@
   function makeStateRow(badge, title, description, action) {
     const tr = el('tr', 'state-row');
     const td = el('td');
-    td.colSpan = 20;
+    td.colSpan = fundColumnCount();
     const box = el('div', 'empty-state');
     const icon = el('span', 'empty-badge', badge);
     icon.setAttribute('aria-hidden', 'true');
@@ -1797,7 +1797,7 @@
     for (let i = 0; i < rowCount; i++) {
       const tr = el('tr', 'skeleton-row');
       const td = el('td');
-      td.colSpan = 20;
+      td.colSpan = fundColumnCount();
       const cells = el('div', 'skeleton-cells');
       for (let j = 0; j < 8; j++) cells.append(el('span', 'skeleton-bar'));
       td.append(cells);
@@ -2136,6 +2136,9 @@
     state.category = category;
     state.sector = '';
     state.stockFilter = null;
+    if (category === 'bond' && state.sort.key === 'valuationChangePct') {
+      state.sort = { key: null, direction: 1 };
+    }
     renderTable();
     renderSummary();
     const activeButton = els.categoryFilters.querySelector(`button[data-category="${category}"]`);
@@ -2316,9 +2319,18 @@
     els.filterInput.focus();
   }
 
+  function fundColumnCount() {
+    return state.category === 'bond' ? 19 : 20;
+  }
+
+  function updateCategoryColumns() {
+    els.table.classList.toggle('is-valuation-hidden', state.category === 'bond');
+  }
+
   function renderTable() {
     hideTradePreview();
     closeRowMenu();
+    updateCategoryColumns();
     renderCategoryFilters();
     renderSectorFilter();
     renderPrimaryThemeFilters();
