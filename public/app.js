@@ -3432,6 +3432,42 @@
     els.rowMenu.append(compareItem);
 
     els.rowMenu.append(el('div', 'row-menu-sep'));
+    const refreshGroup = [
+      {
+        action: 'refresh-selected',
+        label: '检查刷新',
+        refresh: false,
+        title: '只检查已选基金的净值更新；净值日期变化时同步刷新概况和持仓',
+      },
+      {
+        action: 'force-refresh-selected',
+        label: '强制刷新',
+        refresh: true,
+        title: '只对已选基金绕过缓存，重新请求全部上游数据',
+      },
+    ];
+    for (const itemDef of refreshGroup) {
+      const refreshItem = el(
+        'button',
+        'row-menu-item',
+        count
+          ? `${itemDef.label}已选基金（${count}只）`
+          : `${itemDef.label}（先选择基金）`,
+      );
+      refreshItem.type = 'button';
+      refreshItem.setAttribute('role', 'menuitem');
+      refreshItem.dataset.rowAction = itemDef.action;
+      refreshItem.disabled = count === 0 || state.loading;
+      refreshItem.title =
+        count === 0
+          ? '请先点击基金行选择要刷新的基金'
+          : state.loading
+            ? '正在刷新，请稍候'
+            : itemDef.title;
+      els.rowMenu.append(refreshItem);
+    }
+
+    els.rowMenu.append(el('div', 'row-menu-sep'));
     const deleteItem = el(
       'button',
       'row-menu-item row-menu-item-danger',
@@ -4719,6 +4755,96 @@
     }
   }
 
+  async function refreshSelectedFunds({ refresh = false } = {}) {
+    if (state.loading) return;
+    const codes = selectedRows().map((row) => row.code);
+    if (!codes.length) return;
+    const requestedCodes = new Set(codes);
+    const label = refresh ? '强制刷新' : '检查刷新';
+    state.loading = true;
+    setLoadingUi(true);
+    setStatus(`正在${label} ${codes.length} 只已选基金…`, 'loading');
+
+    try {
+      const query = new URLSearchParams({ codes: codes.join(',') });
+      query.set(refresh ? 'refresh' : 'check', '1');
+      const response = await fetch(`/api/funds?${query.toString()}`, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* 非 JSON 响应在下面统一报错 */
+      }
+      if (!response.ok) throw new Error(data?.error || `数据接口返回 HTTP ${response.status}`);
+      if (!Array.isArray(data?.rows)) throw new Error('数据接口返回格式异常');
+
+      const updatedByCode = new Map(
+        data.rows
+          .filter((row) => requestedCodes.has(row?.code))
+          .map((row) => [row.code, row]),
+      );
+      state.rows = state.rows.map((row) => updatedByCode.get(row.code) || row);
+      const activeCode =
+        document.activeElement?.dataset?.fundCode || null;
+      renderTable();
+      renderSummary();
+      if (activeCode) {
+        els.tbody.querySelector(`button[data-fund-code="${activeCode}"]`)?.focus();
+      }
+
+      const meta = data.meta || {};
+      const checked = Number(meta.checked || codes.length);
+      const errors = Array.isArray(meta.errors) ? meta.errors.length : 0;
+      const updated = Array.isArray(meta.navUpdated) ? meta.navUpdated.length : 0;
+      const fromCache = Number(meta.fromCache || 0);
+      if (refresh) {
+        showMessage(
+          `已强制刷新 ${checked} 只已选基金的全部上游数据${errors ? `，其中 ${errors} 只获取失败` : ''}。`,
+          errors ? 'error' : 'info',
+        );
+        setStatus(
+          `已强制刷新 ${checked} 只已选基金${errors ? `，${errors} 只获取失败` : ''}`,
+          errors ? 'error' : 'ok',
+        );
+      } else if (updated) {
+        showMessage(
+          `已检查刷新 ${checked} 只已选基金，${updated} 只净值有更新${errors ? `，${errors} 只获取失败` : ''}。`,
+          errors ? 'error' : 'info',
+        );
+        setStatus(
+          `已检查刷新 ${checked} 只已选基金，${updated} 只有更新${errors ? `，${errors} 只获取失败` : ''}`,
+          errors ? 'error' : 'ok',
+        );
+      } else {
+        showMessage(
+          fromCache === checked
+            ? `已检查刷新 ${checked} 只已选基金，全部已是最新缓存。`
+            : `已检查刷新 ${checked} 只已选基金，暂无净值更新（${Math.max(
+                0,
+                checked - fromCache,
+              )} 只检查了上游）${errors ? `，其中 ${errors} 只获取失败` : ''}。`,
+          errors ? 'error' : 'info',
+        );
+        setStatus(
+          fromCache === checked
+            ? `已选的 ${checked} 只基金已是最新缓存`
+            : `检查刷新完成，暂无净值更新${errors ? `，${errors} 只获取失败` : ''}`,
+          errors ? 'error' : 'ok',
+        );
+      }
+    } catch (err) {
+      showMessage(`${label}已选基金失败：${err.message || '网络错误'}`, 'error');
+      setStatus(`${label}失败`, 'error');
+    } finally {
+      state.loading = false;
+      setLoadingUi(false);
+      scheduleNavAutoRefresh({ finalized: navFinalized });
+    }
+  }
+
   function showRemoveDialog(code, button) {
     const row = state.rows.find((item) => item.code === code);
     if (!row) return;
@@ -5104,6 +5230,16 @@
     if (compareAction) {
       closeRowMenu({ restoreFocus: true });
       openCompareDialog(state.compare.mode === 'monthly' ? 'monthly' : 'daily');
+      return;
+    }
+    const refreshAction = event.target.closest(
+      'button[data-row-action="refresh-selected"], button[data-row-action="force-refresh-selected"]',
+    );
+    if (refreshAction) {
+      if (refreshAction.disabled) return;
+      const refresh = refreshAction.dataset.rowAction === 'force-refresh-selected';
+      closeRowMenu({ restoreFocus: true });
+      void refreshSelectedFunds({ refresh });
       return;
     }
     const batchDeleteAction = event.target.closest(

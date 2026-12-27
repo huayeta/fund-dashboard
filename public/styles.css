@@ -2717,6 +2717,9 @@ tbody td.col-owned {
   position: fixed;
   z-index: 130;
   min-inline-size: 188px;
+  max-block-size: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
