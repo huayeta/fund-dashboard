@@ -9,7 +9,11 @@ const {
   buildRow,
   extractBondDuration,
   extractDailyHistory,
+  extractAllocation,
+  extractBondAllocation,
   extractFundInterpretation,
+  extractHoldings,
+  extractAiSummary,
   normalizeHistory,
   num,
 } = require('./lib/aggregate');
@@ -39,6 +43,12 @@ const {
 } = require('./lib/purchases');
 const { createTiantianClient } = require('./lib/tiantian');
 const { createHolidayCalendar } = require('./lib/holiday');
+const {
+  CorruptDataError,
+  SAVE_ERROR_MESSAGE,
+  StorageError,
+  createJsonStore,
+} = require('./lib/json-store');
 
 const PORT = Number(process.env.PORT || 5180);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -88,7 +98,7 @@ const UPSTREAM_CALLS = Object.freeze({
 });
 
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
-const DATA_DIR = path.resolve(__dirname, 'data');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const WATCHLIST_FILE = path.join(DATA_DIR, 'watchlist.json');
 const PURCHASES_FILE = path.join(DATA_DIR, 'purchases.json');
 const MARKS_FILE = path.join(DATA_DIR, 'marks.json');
@@ -235,11 +245,11 @@ function latestHistoryDate(history) {
   return rows.length ? rows[rows.length - 1].date : null;
 }
 
-function navCheckWindowOpen(now = new Date()) {
-  const dateKey = holidayCalendar.dateKeyInTimeZone(now);
+function navCheckWindowOpen(now = new Date(), calendar = holidayCalendar) {
+  const dateKey = calendar.dateKeyInTimeZone(now);
   const weekday = new Date(`${dateKey}T12:00:00+08:00`).getUTCDay();
   if (weekday < 1 || weekday > 5) return false;
-  const timeKey = holidayCalendar.timeKeyInTimeZone(now);
+  const timeKey = calendar.timeKeyInTimeZone(now);
   const [hour, minute] = timeKey.split(':').map(Number);
   const minutes = hour * 60 + minute;
   return minutes >= 19 * 60 + 30 && minutes <= 23 * 60 + 30;
@@ -259,19 +269,66 @@ async function mapLimit(items, limit, worker) {
   return results;
 }
 
-async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
+const CORE_SOURCE_LABELS = Object.freeze({
+  overview: '基金概况',
+  position: '持仓配置',
+  history: '历史净值',
+});
+
+// 请求成功不等同于拿到了有效数据：检查核心接口的业务状态和必要结构，
+// 防止把异常响应、空壳或截断内容当成一次成功刷新。
+function coreResponseProblem(source, payload) {
+  const label = CORE_SOURCE_LABELS[source];
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return `${label}返回内容无效`;
+  }
+  if (source === 'history') {
+    if (payload.ErrCode !== undefined && Number(payload.ErrCode) !== 0) {
+      return `${label}返回异常${payload.ErrMsg ? `：${payload.ErrMsg}` : ''}`;
+    }
+    if (!Array.isArray(payload.Datas) || normalizeHistory(payload).length === 0) {
+      return `${label}返回内容不完整：缺少有效净值记录`;
+    }
+    return null;
+  }
+  if (payload.success === false) {
+    return `${label}返回异常${payload.firstError ? `：${payload.firstError}` : ''}`;
+  }
+  const data = payload.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return `${label}返回内容不完整：缺少数据内容`;
+  }
+  if (source === 'overview') {
+    if (!Array.isArray(data.baseInfo) || data.baseInfo.length === 0) {
+      return `${label}返回内容不完整：缺少基金基本信息`;
+    }
+    return null;
+  }
+  const hasPosition =
+    extractAllocation(data) !== null ||
+    extractBondAllocation(data) !== null ||
+    extractHoldings(data) !== null ||
+    extractAiSummary(data) !== null;
+  return hasPosition ? null : `${label}返回内容不完整：缺少有效持仓配置数据`;
+}
+
+async function fetchFundRow(code, mode = 'auto', expectedNavDate = null, dependencies = {}) {
+  const getUpstream = dependencies.fetchUpstream || fetchUpstream;
+  const states = dependencies.fundStates || fundStates;
+  const calendar = dependencies.calendar || holidayCalendar;
+  const makeRow = dependencies.buildRow || buildRow;
   const forceAll = mode === 'force';
   const checkNow = mode === 'smart';
-  const previous = fundStates.get(code) || null;
+  const previous = states.get(code) || null;
   const now = new Date();
-  const today = holidayCalendar.dateKeyInTimeZone(now);
+  const today = calendar.dateKeyInTimeZone(now);
   if (
     mode !== 'force' &&
     previous?.row &&
     previous.fullRefreshNavDate &&
     previous.fullRefreshNavDate === previous.observedNavDate &&
     (previous.fullRefreshNavDate === today ||
-      (!navCheckWindowOpen(now) &&
+      (!navCheckWindowOpen(now, calendar) &&
         (!expectedNavDate || previous.observedNavDate >= expectedNavDate)))
   ) {
     return {
@@ -286,78 +343,162 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
       },
     };
   }
-  const warnings = [];
   const historyParams = {
     FCODE: code,
     pageIndex: 1,
     pagesize: HISTORY_PAGE_SIZE,
   };
 
-  let history = null;
-  let historyFresh = false;
-  let historyError = null;
-  try {
-    history = await fetchUpstream('fundMNHisNetList', historyParams, {
-      force: forceAll || checkNow,
-    });
-    historyFresh = true;
-  } catch (err) {
-    historyError = err;
+  const requestSource = async (name, source, params, options) => {
     try {
-      history = await fetchUpstream('fundMNHisNetList', historyParams);
-    } catch {
-      history = null;
+      const payload = await getUpstream(name, params, options);
+      const problem = coreResponseProblem(source, payload);
+      return problem ? { ok: false, error: new Error(problem) } : { ok: true, payload };
+    } catch (error) {
+      return { ok: false, error };
     }
+  };
+
+  const historyResult = await requestSource(
+    'fundMNHisNetList',
+    'history',
+    historyParams,
+    { force: forceAll || checkNow },
+  );
+  let historyFallback = null;
+  if (!historyResult.ok) {
+    // 强制刷新不采用旧缓存冒充新结果，但可以把它作为明确的降级数据，下面会标注未更新。
+    historyFallback = await requestSource(
+      'fundMNHisNetList',
+      'history',
+      historyParams,
+      {},
+    );
   }
 
-  const navDate = latestHistoryDate(history);
+  const warnings = [];
+  const staleSources = [];
+  const failures = { history: null, overview: null, position: null };
+  const labelFailure = (source, error) => {
+    const label = CORE_SOURCE_LABELS[source];
+    const reason = error?.message || '未知错误';
+    const text = reason.startsWith(label) ? reason : `${label}获取失败：${reason}`;
+    warnings.push(text);
+    failures[source] = text;
+  };
+
+  if (!historyResult.ok) labelFailure('history', historyResult.error);
+
+  // 先确定可用于计算的有效历史净值，再决定净值变化时是否绕过概况和持仓缓存。
+  const provisionalHistory = historyResult.ok
+    ? historyResult.payload
+    : historyFallback?.ok
+      ? historyFallback.payload
+      : previous?.sources?.history || null;
+  const provisionalNavDate =
+    latestHistoryDate(provisionalHistory) || previous?.observedNavDate || null;
   const needsFullRefresh =
     forceAll ||
     !previous ||
-    (navDate !== null && navDate !== previous.fullRefreshNavDate);
-  const fundOptions = { force: needsFullRefresh };
-  const settled = await Promise.allSettled([
-    fetchUpstream('jjxqy1_2', { fcode: code }, {
-      ...fundOptions,
-      ttl: OVERVIEW_TTL_MS,
-    }),
-    fetchUpstream('jjxqy2', { fcode: code }, {
-      ...fundOptions,
-      ttl: POSITION_TTL_MS,
-    }),
+    (provisionalNavDate !== null && provisionalNavDate !== previous.fullRefreshNavDate);
+
+  const [overviewResult, positionResult] = await Promise.all([
+    requestSource(
+      'jjxqy1_2',
+      'overview',
+      { fcode: code },
+      { force: forceAll || needsFullRefresh, ttl: OVERVIEW_TTL_MS },
+    ),
+    requestSource(
+      'jjxqy2',
+      'position',
+      { fcode: code },
+      { force: forceAll || needsFullRefresh, ttl: POSITION_TTL_MS },
+    ),
   ]);
 
-  const unwrap = (result, label) => {
-    if (result.status === 'fulfilled') return result.value;
-    const reason = result.reason?.message || '未知错误';
-    warnings.push(reason.startsWith(label) ? reason : `${label}获取失败：${reason}`);
-    return null;
-  };
+  if (!overviewResult.ok) labelFailure('overview', overviewResult.error);
+  if (!positionResult.ok) labelFailure('position', positionResult.error);
 
-  if (historyError) {
-    const reason = historyError.message || '未知错误';
-    warnings.push(reason.startsWith('历史净值') ? reason : `历史净值获取失败：${reason}`);
+  // 旧版本的状态可能只保存了成品行，没有原始来源。此时若部分失败，只回退整行。
+  const coreFailed = Object.values(failures).some(Boolean);
+  if (previous?.row && !previous.sources && coreFailed) {
+    const failedKeys = Object.keys(failures).filter((key) => failures[key]);
+    warnings.push('部分上游数据未更新，已沿用上次完整快照');
+    return {
+      row: {
+        ...previous.row,
+        warnings: [...warnings, ...(previous.row.warnings || [])],
+        staleSources: failedKeys,
+      },
+      meta: {
+        code,
+        navDate: previous.observedNavDate || previous.row.navDate || null,
+        navUpdated: false,
+        fullyRefreshed: false,
+        cached: false,
+        error: true,
+        partial: true,
+        preserved: true,
+        staleSources: failedKeys,
+      },
+    };
   }
 
-  const overview = unwrap(settled[0], '基金概况');
-  const position = unwrap(settled[1], '持仓配置');
+  const previousSources = previous?.sources || null;
+  const source = {};
+  for (const key of ['history', 'overview', 'position']) {
+    const result = key === 'history' ? historyResult
+      : key === 'overview' ? overviewResult : positionResult;
+    if (result.ok) {
+      source[key] = result.payload;
+    } else if (previousSources?.[key]) {
+      source[key] = previousSources[key];
+      staleSources.push(key);
+      warnings.push(`${CORE_SOURCE_LABELS[key]}未更新，沿用上次成功数据`);
+    } else if (key === 'history' && historyFallback?.ok) {
+      source[key] = historyFallback.payload;
+      staleSources.push(key);
+      warnings.push(`${CORE_SOURCE_LABELS[key]}本次刷新失败，暂用已有缓存`);
+    } else {
+      source[key] = null;
+    }
+  }
+  // 没有旧完整快照时，即使只拿到部分缓存也只能返回可用字段，不能标记为完整刷新。
+  const allFresh = !coreFailed;
+  const { overview, position, history } = source;
 
-  if (overview && overview.success === false) {
-    warnings.push(`基金概况返回异常${overview.firstError ? `：${overview.firstError}` : ''}`);
-  }
-  if (position && position.success === false) {
-    warnings.push(`持仓配置返回异常${position.firstError ? `：${position.firstError}` : ''}`);
-  }
-  if (history && history.ErrCode !== undefined && Number(history.ErrCode) !== 0) {
-    warnings.push(`历史净值返回异常${history.ErrMsg ? `：${history.ErrMsg}` : ''}`);
-  }
+  const navDate = latestHistoryDate(history) || previous?.observedNavDate || null;
 
   let row;
+  let built = false;
   try {
-    row = buildRow(code, { overview, position, history, warnings });
+    row = makeRow(code, { overview, position, history, warnings });
+    built = true;
   } catch (err) {
     logError(`解析基金 ${code} 失败`, err);
     warnings.push('数据解析失败，已保留基础信息');
+    if (previous?.row) {
+      warnings.push('已沿用上次完整快照');
+      return {
+        row: {
+          ...structuredClone(previous.row),
+          warnings: [...warnings, ...(previous.row.warnings || [])],
+          staleSources: Object.keys(CORE_SOURCE_LABELS),
+        },
+        meta: {
+          code,
+          navDate: previous.observedNavDate || previous.row.navDate || null,
+          navUpdated: false,
+          fullyRefreshed: false,
+          cached: false,
+          error: true,
+          partial: true,
+          preserved: true,
+          staleSources: Object.keys(CORE_SOURCE_LABELS),
+        },
+      };
+    }
     row = {
       code,
       name: null,
@@ -397,8 +538,9 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
     warnings.push('未找到该基金的数据，请检查基金代码');
   }
   if (row.category === 'bond') {
+    const fallbackDuration = previous?.row?.bondDuration || null;
     try {
-      const duration = await fetchUpstream(
+      const duration = await getUpstream(
         'bondDuration',
         { code, choiceFilter: `(SECURITY_CODE="${code}")` },
         {
@@ -406,14 +548,27 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
           ttl: DURATION_TTL_MS,
         },
       );
-      row.bondDuration = extractBondDuration(duration);
+      const extracted = extractBondDuration(duration);
+      if (extracted === null && fallbackDuration) {
+        row.bondDuration = fallbackDuration;
+        staleSources.push('bondDuration');
+        warnings.push('债券久期未更新，沿用上次成功数据');
+      } else {
+        row.bondDuration = extracted;
+      }
     } catch {
-      // 久期是可选补充数据；失败时保持 null，不影响基金主数据。
+      // 久期是可选补充数据；失败时保留旧值，不影响核心数据判定。
+      if (fallbackDuration) {
+        row.bondDuration = fallbackDuration;
+        staleSources.push('bondDuration');
+        warnings.push('债券久期未更新，沿用上次成功数据');
+      }
     }
   }
   if (!row.aiSummary) {
+    const fallbackSummary = previous?.row?.aiSummary || null;
     try {
-      const interpretation = await fetchUpstream(
+      const interpretation = await getUpstream(
         'fundInterpretationV2',
         { fundCode: code },
         {
@@ -421,31 +576,46 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
           ttl: AI_TTL_MS,
         },
       );
-      row.aiSummary = extractFundInterpretation(interpretation);
+      if (!interpretation || typeof interpretation !== 'object' || interpretation.success === false) {
+        throw new Error('返回内容无效');
+      }
+      const extracted = extractFundInterpretation(interpretation);
+      if (extracted === null && fallbackSummary) {
+        row.aiSummary = fallbackSummary;
+        staleSources.push('aiSummary');
+        warnings.push('AI 基金解读未更新，沿用上次成功数据');
+      } else {
+        row.aiSummary = extracted;
+      }
     } catch {
-      // AI 解读是可选补充数据；失败时保持 null，不影响基金主数据。
+      // AI 解读是可选补充数据；失败时保留旧值，不影响核心数据判定。
+      if (fallbackSummary) {
+        row.aiSummary = fallbackSummary;
+        staleSources.push('aiSummary');
+        warnings.push('AI 基金解读未更新，沿用上次成功数据');
+      }
     }
   }
   row.warnings = warnings;
+  row.staleSources = staleSources;
 
-  const overviewOk = settled[0].status === 'fulfilled';
-  const positionOk = settled[1].status === 'fulfilled';
   const fullyRefreshed =
-    needsFullRefresh && historyFresh && overviewOk && positionOk;
-  const snapshotOk = historyFresh && overviewOk && positionOk;
+    needsFullRefresh && allFresh && built;
+  const snapshotOk = allFresh && built;
   const navUpdated = Boolean(
     navDate && (!previous || navDate !== previous.observedNavDate),
   );
-  if (navDate) {
-    fundStates.set(code, {
+  if (navDate && snapshotOk) {
+    // 只有三个核心来源都成功解析后才更新完整快照和“全量刷新完成”日期。
+    states.set(code, {
       observedNavDate: navDate,
       fullRefreshNavDate: fullyRefreshed
         ? navDate
         : previous?.fullRefreshNavDate || null,
-      row: snapshotOk ? { ...row } : previous?.row || null,
+      // 后续路由会补上估值、持有等页面字段，状态里保存独立副本。
+      row: structuredClone(row),
+      sources: { overview, position, history },
     });
-  } else if (previous) {
-    fundStates.set(code, previous);
   }
 
   return {
@@ -456,7 +626,10 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null) {
       navUpdated,
       fullyRefreshed,
       cached: false,
-      error: Boolean(historyError && !history),
+      error: !snapshotOk,
+      partial: staleSources.length > 0,
+      preserved: Boolean(previous?.row && !snapshotOk),
+      staleSources,
     },
   };
 }
@@ -477,7 +650,7 @@ async function runScheduledRefresh(now = new Date()) {
 
   if (!(await holidayCalendar.isTradingDay(dateKey))) return;
 
-  const codes = [...watchlist].filter(
+  const codes = [...watchlistStore.get()].filter(
     (code) => fundStates.get(code)?.fullRefreshNavDate !== dateKey,
   );
   if (!codes.length) return;
@@ -511,62 +684,71 @@ function startScheduler() {
 // 自选列表持久化
 // ---------------------------------------------------------------------------
 
-let watchlist = [...DEFAULT_CODES];
-let persistChain = Promise.resolve();
-
-async function loadWatchlist() {
-  try {
-    const raw = await fsp.readFile(WATCHLIST_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed?.codes)) {
-      watchlist = normalizeCodes(parsed.codes);
+const watchlistStore = createJsonStore({
+  file: WATCHLIST_FILE,
+  fileName: '自选列表',
+  parse(parsed) {
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.codes)) {
+      throw new CorruptDataError('缺少 codes 数组');
     }
-  } catch (err) {
-    if (err.code !== 'ENOENT') logError('读取自选列表失败，将使用默认列表', err);
-    watchlist = normalizeCodes(DEFAULT_CODES);
-    await saveWatchlist();
-  }
-}
+    return normalizeCodes(parsed.codes);
+  },
+  serialize: (codes) => `${JSON.stringify({ codes }, null, 2)}\n`,
+  createDefault: () => [...DEFAULT_CODES],
+  createRecoveryDefault: () => [],
+  createOnMissing: true,
+});
 
-function saveWatchlist() {
-  const snapshot = `${JSON.stringify({ codes: watchlist }, null, 2)}\n`;
-  persistChain = persistChain
-    .then(async () => {
-      await fsp.mkdir(DATA_DIR, { recursive: true });
-      await fsp.writeFile(WATCHLIST_FILE, snapshot, 'utf8');
-    })
-    .catch((err) => logError('写入自选列表失败', err));
-  return persistChain;
+// 首次创建写盘失败时应阻止启动，而不是带着默认列表继续运行。
+async function loadWatchlist() {
+  const result = await watchlistStore.load();
+  if (result.status === 'corrupt') {
+    logError(`自选列表已损坏，原文件保留在 ${result.quarantinePath}，当前以空白自选启动`);
+  }
 }
 
 // ---------------------------------------------------------------------------
 // 购买记录持久化（日期只存本地，不参与上游请求）
 // ---------------------------------------------------------------------------
 
-let purchases = Object.create(null);
-let purchasePersistChain = Promise.resolve();
+function createRecordStore({ file, fileName, field, normalize, serialize }) {
+  return createJsonStore({
+    file,
+    fileName,
+    parse(parsed) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new CorruptDataError('顶层必须是对象');
+      }
+      // 兼容旧版数据文件直接以基金代码为顶层键；新版文件使用具名字段。
+      const raw = Object.hasOwn(parsed, field) ? parsed[field] : parsed;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new CorruptDataError(`字段 ${field} 必须是对象`);
+      }
+      return normalize(raw);
+    },
+    serialize,
+    createDefault: () => Object.create(null),
+    createOnMissing: false,
+  });
+}
 
-async function loadPurchases() {
-  try {
-    const raw = await fsp.readFile(PURCHASES_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    purchases = normalizePurchases(parsed?.purchases ?? parsed);
-  } catch (err) {
-    if (err.code !== 'ENOENT') logError('读取购买记录失败，将使用空记录', err);
-    purchases = Object.create(null);
+const purchaseStore = createRecordStore({
+  file: PURCHASES_FILE,
+  fileName: '购买记录',
+  field: 'purchases',
+  normalize: normalizePurchases,
+  serialize: serializePurchases,
+});
+
+async function loadStore(store, label) {
+  const result = await store.load();
+  if (result.status === 'corrupt') {
+    logError(`${label}已损坏，原文件保留在 ${result.quarantinePath}，当前以空数据启动`);
   }
 }
 
-function savePurchases() {
-  const snapshot = serializePurchases(purchases);
-  purchasePersistChain = purchasePersistChain
-    .then(async () => {
-      await fsp.mkdir(DATA_DIR, { recursive: true });
-      await fsp.writeFile(PURCHASES_FILE, snapshot, 'utf8');
-    })
-    .catch((err) => logError('写入购买记录失败', err));
-  return purchasePersistChain;
-}
+const loadPurchases = () => loadStore(purchaseStore, '购买记录');
+const purchases = () => purchaseStore.get();
 
 async function handlePurchasePut(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
@@ -579,17 +761,21 @@ async function handlePurchasePut(req, res, code) {
     throw err;
   }
 
-  if (!entry.entries.length) delete purchases[code];
-  else purchases[code] = entry;
-  await savePurchases();
-  sendJson(res, 200, { code, purchase: purchases[code] || null });
+  const saved = await purchaseStore.update((draft) => {
+    if (!entry.entries.length) delete draft[code];
+    else draft[code] = entry;
+  });
+  sendJson(res, 200, { code, purchase: saved[code] || null });
 }
 
 async function handlePurchaseDelete(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-  const existed = Boolean(purchases[code]);
-  delete purchases[code];
-  if (existed) await savePurchases();
+  const existed = Boolean(purchases()[code]);
+  if (existed) {
+    await purchaseStore.update((draft) => {
+      delete draft[code];
+    });
+  }
   sendJson(res, 200, { code, purchase: null, removed: existed });
 }
 
@@ -597,46 +783,36 @@ async function handlePurchaseDelete(req, res, code) {
 // 基金 emoji 标记持久化
 // ---------------------------------------------------------------------------
 
-let fundMarks = Object.create(null);
-let marksPersistChain = Promise.resolve();
+const markStore = createRecordStore({
+  file: MARKS_FILE,
+  fileName: '基金标记',
+  field: 'marks',
+  normalize: normalizeMarkMap,
+  serialize: serializeMarks,
+});
 
-async function loadMarks() {
-  try {
-    const raw = await fsp.readFile(MARKS_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    fundMarks = normalizeMarkMap(parsed?.marks ?? parsed);
-  } catch (err) {
-    if (err.code !== 'ENOENT') logError('读取基金标记失败，将使用空标记', err);
-    fundMarks = Object.create(null);
-  }
-}
-
-function saveMarks() {
-  const snapshot = serializeMarks(fundMarks);
-  marksPersistChain = marksPersistChain
-    .then(async () => {
-      await fsp.mkdir(DATA_DIR, { recursive: true });
-      await fsp.writeFile(MARKS_FILE, snapshot, 'utf8');
-    })
-    .catch((err) => logError('写入基金标记失败', err));
-  return marksPersistChain;
-}
+const loadMarks = () => loadStore(markStore, '基金标记');
+const fundMarks = () => markStore.get();
 
 async function handleMarksPut(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
   const body = await readJsonBody(req);
   const list = normalizeMarks(body?.marks);
-  if (list.length) fundMarks[code] = list;
-  else delete fundMarks[code];
-  await saveMarks();
-  sendJson(res, 200, { code, marks: fundMarks[code] || [] });
+  const saved = await markStore.update((draft) => {
+    if (list.length) draft[code] = list;
+    else delete draft[code];
+  });
+  sendJson(res, 200, { code, marks: saved[code] || [] });
 }
 
 async function handleMarksDelete(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-  const existed = Boolean(fundMarks[code]);
-  delete fundMarks[code];
-  if (existed) await saveMarks();
+  const existed = Boolean(fundMarks()[code]);
+  if (existed) {
+    await markStore.update((draft) => {
+      delete draft[code];
+    });
+  }
   sendJson(res, 200, { code, marks: [], removed: existed });
 }
 
@@ -644,30 +820,16 @@ async function handleMarksDelete(req, res, code) {
 // 基金备注持久化
 // ---------------------------------------------------------------------------
 
-let fundNotes = Object.create(null);
-let notesPersistChain = Promise.resolve();
+const noteStore = createRecordStore({
+  file: NOTES_FILE,
+  fileName: '基金备注',
+  field: 'notes',
+  normalize: normalizeNotes,
+  serialize: serializeNotes,
+});
 
-async function loadNotes() {
-  try {
-    const raw = await fsp.readFile(NOTES_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    fundNotes = normalizeNotes(parsed?.notes ?? parsed);
-  } catch (err) {
-    if (err.code !== 'ENOENT') logError('读取基金备注失败，将使用空备注', err);
-    fundNotes = Object.create(null);
-  }
-}
-
-function saveNotes() {
-  const snapshot = serializeNotes(fundNotes);
-  notesPersistChain = notesPersistChain
-    .then(async () => {
-      await fsp.mkdir(DATA_DIR, { recursive: true });
-      await fsp.writeFile(NOTES_FILE, snapshot, 'utf8');
-    })
-    .catch((err) => logError('写入基金备注失败', err));
-  return notesPersistChain;
-}
+const loadNotes = () => loadStore(noteStore, '基金备注');
+const fundNotes = () => noteStore.get();
 
 async function handleNotePut(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
@@ -679,17 +841,21 @@ async function handleNotePut(req, res, code) {
     if (err instanceof NoteInputError) throw new HttpError(400, err.message);
     throw err;
   }
-  if (note) fundNotes[code] = note;
-  else delete fundNotes[code];
-  await saveNotes();
-  sendJson(res, 200, { code, note: fundNotes[code] || null });
+  const saved = await noteStore.update((draft) => {
+    if (note) draft[code] = note;
+    else delete draft[code];
+  });
+  sendJson(res, 200, { code, note: saved[code] || null });
 }
 
 async function handleNoteDelete(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-  const existed = Boolean(fundNotes[code]);
-  delete fundNotes[code];
-  if (existed) await saveNotes();
+  const existed = Boolean(fundNotes()[code]);
+  if (existed) {
+    await noteStore.update((draft) => {
+      delete draft[code];
+    });
+  }
   sendJson(res, 200, { code, note: null, removed: existed });
 }
 
@@ -697,29 +863,36 @@ async function handleNoteDelete(req, res, code) {
 // 板块分类手动覆盖持久化
 // ---------------------------------------------------------------------------
 
-let sectorOverrides = Object.create(null);
-let sectorsPersistChain = Promise.resolve();
+const sectorStore = createRecordStore({
+  file: SECTORS_FILE,
+  fileName: '板块分类覆盖',
+  field: 'sectors',
+  normalize: normalizeSectors,
+  serialize: serializeSectors,
+});
 
-async function loadSectors() {
-  try {
-    const raw = await fsp.readFile(SECTORS_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    sectorOverrides = normalizeSectors(parsed?.sectors ?? parsed);
-  } catch (err) {
-    if (err.code !== 'ENOENT') logError('读取板块分类覆盖失败，将使用自动归类', err);
-    sectorOverrides = Object.create(null);
+const loadSectors = () => loadStore(sectorStore, '板块分类覆盖');
+const sectorOverrides = () => sectorStore.get();
+
+const RECORD_STORES = Object.freeze({
+  purchases: purchaseStore,
+  marks: markStore,
+  notes: noteStore,
+  sectors: sectorStore,
+});
+
+async function clearRecords(codes) {
+  const cleared = { purchases: [], marks: [], notes: [], sectors: [] };
+  for (const [field, store] of Object.entries(RECORD_STORES)) {
+    const current = store.get();
+    const targets = codes.filter((code) => current[code] !== undefined);
+    if (!targets.length) continue;
+    await store.update((draft) => {
+      for (const code of targets) delete draft[code];
+    });
+    cleared[field] = targets;
   }
-}
-
-function saveSectors() {
-  const snapshot = serializeSectors(sectorOverrides);
-  sectorsPersistChain = sectorsPersistChain
-    .then(async () => {
-      await fsp.mkdir(DATA_DIR, { recursive: true });
-      await fsp.writeFile(SECTORS_FILE, snapshot, 'utf8');
-    })
-    .catch((err) => logError('写入板块分类覆盖失败', err));
-  return sectorsPersistChain;
+  return cleared;
 }
 
 async function handleSectorPut(req, res, code) {
@@ -732,17 +905,21 @@ async function handleSectorPut(req, res, code) {
     if (err instanceof SectorInputError) throw new HttpError(400, err.message);
     throw err;
   }
-  if (sector) sectorOverrides[code] = sector;
-  else delete sectorOverrides[code];
-  await saveSectors();
-  sendJson(res, 200, { code, sector: sectorOverrides[code] || null });
+  const saved = await sectorStore.update((draft) => {
+    if (sector) draft[code] = sector;
+    else delete draft[code];
+  });
+  sendJson(res, 200, { code, sector: saved[code] || null });
 }
 
 async function handleSectorDelete(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-  const existed = Boolean(sectorOverrides[code]);
-  delete sectorOverrides[code];
-  if (existed) await saveSectors();
+  const existed = Boolean(sectorOverrides()[code]);
+  if (existed) {
+    await sectorStore.update((draft) => {
+      delete draft[code];
+    });
+  }
   sendJson(res, 200, { code, sector: null, removed: existed });
 }
 
@@ -778,7 +955,7 @@ function readJsonBody(req, limit = 16 * 1024) {
 async function handleFunds(req, res, url) {
   const rawCodes = url.searchParams.get('codes');
   const codes = rawCodes === null
-    ? [...watchlist]
+    ? [...watchlistStore.get()]
     : normalizeCodes(rawCodes.split(','));
   const refresh = ['1', 'true', 'yes', 'on'].includes(
     String(url.searchParams.get('refresh') || '').toLowerCase(),
@@ -803,6 +980,28 @@ async function handleFunds(req, res, url) {
       return await fetchFundRow(code, mode, expectedNavDate);
     } catch (err) {
       logError(`加载基金 ${code} 失败`, err);
+      const previous = fundStates.get(code);
+      if (previous?.row) {
+        const warning = `加载失败：${err.message || '未知错误'}；已沿用上次完整快照`;
+        return {
+          row: {
+            ...structuredClone(previous.row),
+            warnings: [warning, ...(previous.row.warnings || [])],
+            staleSources: ['overview', 'position', 'history'],
+          },
+          meta: {
+            code,
+            navDate: previous.observedNavDate || previous.row.navDate || null,
+            navUpdated: false,
+            fullyRefreshed: false,
+            cached: false,
+            error: true,
+            partial: true,
+            preserved: true,
+            staleSources: ['overview', 'position', 'history'],
+          },
+        };
+      }
       return {
         row: {
           code,
@@ -860,6 +1059,9 @@ async function handleFunds(req, res, url) {
     errors: results
       .filter((result) => result.meta.error)
       .map((result) => result.meta.code),
+    partial: results
+      .filter((result) => result.meta.partial)
+      .map((result) => result.meta.code),
     fromCache: results.filter((result) => result.meta.cached).length,
     expectedNavDate,
   };
@@ -871,10 +1073,14 @@ async function handleFunds(req, res, url) {
   const valuation = await fetchSinaValuations(valuationCodes, refresh);
   for (const row of rows) {
     row.sinaValuation = valuation.byCode.get(row.code) || null;
-    row.purchase = purchases[row.code] || null;
-    row.marks = fundMarks[row.code] || [];
-    row.note = fundNotes[row.code] || null;
-    row.sectorOverride = sectorOverrides[row.code] || null;
+    const purchaseMap = purchaseStore.get();
+    const markMap = markStore.get();
+    const noteMap = noteStore.get();
+    const sectorMap = sectorStore.get();
+    row.purchase = purchaseMap[row.code] || null;
+    row.marks = markMap[row.code] || [];
+    row.note = noteMap[row.code] || null;
+    row.sectorOverride = sectorMap[row.code] || null;
   }
 
   sendJson(res, 200, {
@@ -999,7 +1205,7 @@ async function handleSearch(req, res, url) {
       name: item?.NAME || fundBase.SHORTNAME || '',
       type: fundBase.FTYPE || '',
       company: fundBase.JJGS || '',
-      inWatchlist: watchlist.includes(code),
+      inWatchlist: watchlistStore.get().includes(code),
     });
     if (results.length >= 8) break;
   }
@@ -1073,47 +1279,39 @@ async function handleWatchlistAdd(req, res) {
     throw new HttpError(400, `一次最多添加 ${MAX_WATCHLIST} 只基金`);
   }
 
-  const existing = incoming.filter((code) => watchlist.includes(code));
-  const added = incoming.filter((code) => !watchlist.includes(code));
-  if (watchlist.length + added.length > MAX_WATCHLIST) {
-    throw new HttpError(400, `自选列表最多保存 ${MAX_WATCHLIST} 只基金，当前已有 ${watchlist.length} 只`);
-  }
-
-  watchlist = [...watchlist, ...added];
-  if (added.length) await saveWatchlist();
-  sendJson(res, 200, { codes: watchlist, added, existing });
+  let added = [];
+  let existing = [];
+  // 在存储队列内重新判定和检查上限，避免并发添加产生重复项或超出上限。
+  const saved = await watchlistStore.update((draft) => {
+    existing = incoming.filter((code) => draft.includes(code));
+    added = incoming.filter((code) => !draft.includes(code));
+    if (draft.length + added.length > MAX_WATCHLIST) {
+      throw new HttpError(400, `自选列表最多保存 ${MAX_WATCHLIST} 只基金，当前已有 ${draft.length} 只`);
+    }
+    draft.push(...added);
+  });
+  sendJson(res, 200, { codes: saved, added, existing });
 }
 
 async function handleWatchlistRemove(req, res, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-  const removed = watchlist.includes(code);
-  if (removed) {
-    watchlist = watchlist.filter((item) => item !== code);
-    await saveWatchlist();
-  }
-
+  let existed = false;
+  const saved = await watchlistStore.update((draft) => {
+    const index = draft.indexOf(code);
+    existed = index !== -1;
+    if (existed) draft.splice(index, 1);
+  });
+  const linked = await clearRecords([code]);
   const cleared = {
-    purchases: Boolean(purchases[code]),
-    marks: Boolean(fundMarks[code]),
-    note: Boolean(fundNotes[code]),
-    sector: Boolean(sectorOverrides[code]),
+    purchases: linked.purchases.length > 0,
+    marks: linked.marks.length > 0,
+    note: linked.notes.length > 0,
+    sector: linked.sectors.length > 0,
   };
-  delete purchases[code];
-  delete fundMarks[code];
-  delete fundNotes[code];
-  delete sectorOverrides[code];
   fundStates.delete(code);
-
-  const writes = [];
-  if (cleared.purchases) writes.push(savePurchases());
-  if (cleared.marks) writes.push(saveMarks());
-  if (cleared.note) writes.push(saveNotes());
-  if (cleared.sector) writes.push(saveSectors());
-  if (writes.length) await Promise.all(writes);
-
   sendJson(res, 200, {
-    codes: watchlist,
-    removed: removed ? [code] : [],
+    codes: saved,
+    removed: existed ? [code] : [],
     cleared,
   });
 }
@@ -1134,40 +1332,15 @@ async function handleWatchlistBatchRemove(req, res) {
     }
   }
 
-  const removed = codes.filter((code) => watchlist.includes(code));
-  if (removed.length) {
-    watchlist = watchlist.filter((code) => !codes.includes(code));
-    await saveWatchlist();
-  }
-
-  const cleared = { purchases: [], marks: [], notes: [], sectors: [] };
-  for (const code of codes) {
-    if (purchases[code]) {
-      delete purchases[code];
-      cleared.purchases.push(code);
-    }
-    if (fundMarks[code]) {
-      delete fundMarks[code];
-      cleared.marks.push(code);
-    }
-    if (fundNotes[code]) {
-      delete fundNotes[code];
-      cleared.notes.push(code);
-    }
-    if (sectorOverrides[code]) {
-      delete sectorOverrides[code];
-      cleared.sectors.push(code);
-    }
-    fundStates.delete(code);
-  }
-  const writes = [];
-  if (cleared.purchases.length) writes.push(savePurchases());
-  if (cleared.marks.length) writes.push(saveMarks());
-  if (cleared.notes.length) writes.push(saveNotes());
-  if (cleared.sectors.length) writes.push(saveSectors());
-  if (writes.length) await Promise.all(writes);
-
-  sendJson(res, 200, { codes: watchlist, removed, cleared });
+  let removed = [];
+  const saved = await watchlistStore.update((draft) => {
+    removed = draft.filter((code) => codes.includes(code));
+    if (!removed.length) return undefined;
+    return draft.filter((code) => !codes.includes(code));
+  });
+  const cleared = await clearRecords(codes);
+  for (const code of codes) fundStates.delete(code);
+  sendJson(res, 200, { codes: saved, removed, cleared });
 }
 
 async function handleApi(req, res, url, pathname) {
@@ -1218,7 +1391,7 @@ async function handleApi(req, res, url, pathname) {
 
   if (pathname === '/api/purchases') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
-    return sendJson(res, 200, { purchases });
+    return sendJson(res, 200, { purchases: purchaseStore.get() });
   }
 
   const purchaseMatch = /^\/api\/purchases\/([^/]+)$/.exec(pathname);
@@ -1228,14 +1401,14 @@ async function handleApi(req, res, url, pathname) {
     if (req.method === 'GET') {
       const code = purchaseMatch[1];
       if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-      return sendJson(res, 200, { code, purchase: purchases[code] || null });
+      return sendJson(res, 200, { code, purchase: purchaseStore.get()[code] || null });
     }
     throw new HttpError(405, '不支持的请求方法');
   }
 
   if (pathname === '/api/marks') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
-    return sendJson(res, 200, { marks: fundMarks });
+    return sendJson(res, 200, { marks: markStore.get() });
   }
 
   const marksMatch = /^\/api\/marks\/([^/]+)$/.exec(pathname);
@@ -1245,14 +1418,14 @@ async function handleApi(req, res, url, pathname) {
     if (req.method === 'GET') {
       const code = marksMatch[1];
       if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-      return sendJson(res, 200, { code, marks: fundMarks[code] || [] });
+      return sendJson(res, 200, { code, marks: markStore.get()[code] || [] });
     }
     throw new HttpError(405, '不支持的请求方法');
   }
 
   if (pathname === '/api/notes') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
-    return sendJson(res, 200, { notes: fundNotes });
+    return sendJson(res, 200, { notes: noteStore.get() });
   }
 
   const notesMatch = /^\/api\/notes\/([^/]+)$/.exec(pathname);
@@ -1262,14 +1435,14 @@ async function handleApi(req, res, url, pathname) {
     if (req.method === 'GET') {
       const code = notesMatch[1];
       if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-      return sendJson(res, 200, { code, note: fundNotes[code] || null });
+      return sendJson(res, 200, { code, note: noteStore.get()[code] || null });
     }
     throw new HttpError(405, '不支持的请求方法');
   }
 
   if (pathname === '/api/sectors') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
-    return sendJson(res, 200, { sectors: sectorOverrides });
+    return sendJson(res, 200, { sectors: sectorStore.get() });
   }
 
   const sectorMatch = /^\/api\/sectors\/([^/]+)$/.exec(pathname);
@@ -1279,14 +1452,14 @@ async function handleApi(req, res, url, pathname) {
     if (req.method === 'GET') {
       const code = sectorMatch[1];
       if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
-      return sendJson(res, 200, { code, sector: sectorOverrides[code] || null });
+      return sendJson(res, 200, { code, sector: sectorStore.get()[code] || null });
     }
     throw new HttpError(405, '不支持的请求方法');
   }
 
   if (pathname === '/api/watchlist') {
     if (req.method === 'GET') {
-      return sendJson(res, 200, { codes: watchlist, max: MAX_WATCHLIST });
+      return sendJson(res, 200, { codes: watchlistStore.get(), max: MAX_WATCHLIST });
     }
     if (req.method === 'POST') return handleWatchlistAdd(req, res);
     throw new HttpError(405, '不支持的请求方法');
@@ -1383,13 +1556,15 @@ function createServer() {
   const server = http.createServer((req, res) => {
     handleRequest(req, res).catch((err) => {
       const status = err instanceof HttpError ? err.status : 500;
+      const storageFailure = err instanceof StorageError;
       if (status >= 500) logError('请求处理失败', req.method, req.url, err);
       if (res.headersSent) {
         res.destroy();
         return;
       }
       sendJson(res, status, {
-        error: status >= 500 ? '服务器内部错误' : err.message,
+        // 写盘失败时返回真实原因，不能只告诉前端笼统的 500；底层 err/cause 仅写日志。
+        error: storageFailure ? SAVE_ERROR_MESSAGE : status >= 500 ? '服务器内部错误' : err.message,
       });
     });
   });
@@ -1407,10 +1582,11 @@ async function start() {
   const server = createServer();
   server.listen(PORT, HOST, () => {
     console.log(`基金数据看板已启动：http://${HOST}:${PORT}`);
-    console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 7 个数据接口，无需先启动 3000 端口）');
-    console.log(
-      `自选基金 ${watchlist.length} 只，购买记录 ${Object.keys(purchases).length} 只，标记 ${Object.keys(fundMarks).length} 只，备注 ${Object.keys(fundNotes).length} 只，板块分类设置 ${Object.keys(sectorOverrides).length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`,
-    );
+  console.log('数据来源：内置直连（已迁入 TiantianFundApi 的 7 个数据接口，无需先启动 3000 端口）');
+  const currentWatchlist = watchlistStore.get();
+  console.log(
+      `自选基金 ${currentWatchlist.length} 只，购买记录 ${Object.keys(purchaseStore.get()).length} 只，标记 ${Object.keys(markStore.get()).length} 只，备注 ${Object.keys(noteStore.get()).length} 只，板块分类设置 ${Object.keys(sectorStore.get()).length} 只，缓存 ${Math.round(CACHE_TTL_MS / 1000)} 秒`,
+  );
   });
   startScheduler();
   const shutdown = (signal) => {

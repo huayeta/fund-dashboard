@@ -940,6 +940,10 @@
     ];
     const unavailable = rows.filter((row) => row.available === false).length;
     if (unavailable) parts.push(`${unavailable} 只数据异常`);
+    const stale = rows.filter(
+      (row) => Array.isArray(row.staleSources) && row.staleSources.length > 0,
+    ).length;
+    if (stale) parts.push(`${stale} 只部分数据未更新`);
     if (state.lastUpdated) parts.push(`数据时间 ${formatShortStamp(state.lastUpdated)}`);
     parts.push('点击带箭头的表头可排序');
     parts.push('右键基金行可添加备注或标记');
@@ -1660,7 +1664,8 @@
     const warnings = Array.isArray(row.warnings) ? row.warnings : [];
     if (warnings.length) {
       const sub = el('span', 'fund-sub');
-      const warn = el('span', 'warn-chip', '部分数据缺失');
+      const stale = Array.isArray(row.staleSources) && row.staleSources.length > 0;
+      const warn = el('span', 'warn-chip', stale ? '部分数据未更新' : '部分数据缺失');
       warn.title = warnings.join('\n');
       const assistive = el('span', 'visually-hidden', `（数据提示：${warnings.join('；')}）`);
       sub.append(warn, assistive);
@@ -4688,22 +4693,33 @@
       renderSummary();
       const meta = data.meta || {};
       const checked = Number(meta.checked || state.rows.length);
+      const errors = Array.isArray(meta.errors) ? meta.errors.length : 0;
+      const partialCount = Array.isArray(meta.partial) ? meta.partial.length : 0;
+      const incomplete = Math.max(errors, partialCount);
       const finalized =
         checked > 0 &&
         (Number(meta.fromCache || 0) >= checked ||
           (Array.isArray(meta.fullyRefreshed) && meta.fullyRefreshed.length >= checked));
       scheduleNavAutoRefresh({ finalized });
       if (silent) {
-        setStatus(`自动更新 ${formatStamp(state.lastUpdated)}`, 'ok');
+        setStatus(
+          incomplete
+            ? `自动更新 ${formatStamp(state.lastUpdated)}，${incomplete} 只部分数据未更新`
+            : `自动更新 ${formatStamp(state.lastUpdated)}`,
+          incomplete ? 'error' : 'ok',
+        );
       } else if (check) {
         const updated = Array.isArray(meta.navUpdated) ? meta.navUpdated.length : 0;
         const fromCache = Number(meta.fromCache || 0);
         if (updated) {
           showMessage(
-            `已检查 ${checked} 只基金，${updated} 只净值有更新，已同步刷新。`,
-            'info',
+            `已检查 ${checked} 只基金，${updated} 只净值有更新，已同步刷新${incomplete ? `；${incomplete} 只部分数据未更新，已保留可用数据` : ''}。`,
+            incomplete ? 'error' : 'info',
           );
-          setStatus(`检查完成，${updated} 只基金有更新`, 'ok');
+          setStatus(
+            `检查完成，${updated} 只基金有更新${incomplete ? `，${incomplete} 只部分数据未更新` : ''}`,
+            incomplete ? 'error' : 'ok',
+          );
         } else {
           showMessage(
             fromCache === checked
@@ -4711,21 +4727,30 @@
               : `已检查 ${checked} 只基金，暂无净值更新（${Math.max(
                   0,
                   checked - fromCache,
-                )} 只检查了上游）。`,
-            'info',
+                )} 只检查了上游）${incomplete ? `；${incomplete} 只部分数据未更新` : ''}。`,
+            incomplete ? 'error' : 'info',
           );
           setStatus(
-            fromCache === checked ? '全部已是最新缓存' : '检查完成，暂无净值更新',
-            'ok',
+            fromCache === checked
+              ? '全部已是最新缓存'
+              : `检查完成，暂无净值更新${incomplete ? `，${incomplete} 只部分数据未更新` : ''}`,
+            incomplete ? 'error' : 'ok',
           );
         }
       } else {
         if (refresh) {
-          showMessage(`已强制刷新 ${checked} 只基金的全部上游数据。`, 'info');
+          showMessage(
+            incomplete
+              ? `已强制刷新 ${checked} 只基金，其中 ${incomplete} 只部分数据未更新，已保留可用数据。`
+              : `已强制刷新 ${checked} 只基金的全部上游数据。`,
+            incomplete ? 'error' : 'info',
+          );
         }
         setStatus(
-          `已${refresh ? '强制刷新' : '更新'} ${formatStamp(state.lastUpdated)}`,
-          'ok',
+          `已${refresh ? '强制刷新' : '更新'} ${formatStamp(state.lastUpdated)}${
+            incomplete ? `，${incomplete} 只部分数据未更新` : ''
+          }`,
+          incomplete ? 'error' : 'ok',
         );
       }
     } catch (err) {
@@ -4798,25 +4823,29 @@
       const meta = data.meta || {};
       const checked = Number(meta.checked || codes.length);
       const errors = Array.isArray(meta.errors) ? meta.errors.length : 0;
+      const partialCount = Array.isArray(meta.partial) ? meta.partial.length : 0;
+      const incomplete = Math.max(errors, partialCount);
       const updated = Array.isArray(meta.navUpdated) ? meta.navUpdated.length : 0;
       const fromCache = Number(meta.fromCache || 0);
       if (refresh) {
         showMessage(
-          `已强制刷新 ${checked} 只已选基金的全部上游数据${errors ? `，其中 ${errors} 只获取失败` : ''}。`,
-          errors ? 'error' : 'info',
+          incomplete
+            ? `已强制刷新 ${checked} 只已选基金，其中 ${incomplete} 只部分数据未更新，已保留可用数据。`
+            : `已强制刷新 ${checked} 只已选基金的全部上游数据。`,
+          incomplete ? 'error' : 'info',
         );
         setStatus(
-          `已强制刷新 ${checked} 只已选基金${errors ? `，${errors} 只获取失败` : ''}`,
-          errors ? 'error' : 'ok',
+          `已强制刷新 ${checked} 只已选基金${incomplete ? `，${incomplete} 只部分数据未更新` : ''}`,
+          incomplete ? 'error' : 'ok',
         );
       } else if (updated) {
         showMessage(
-          `已检查刷新 ${checked} 只已选基金，${updated} 只净值有更新${errors ? `，${errors} 只获取失败` : ''}。`,
-          errors ? 'error' : 'info',
+          `已检查刷新 ${checked} 只已选基金，${updated} 只净值有更新${incomplete ? `，${incomplete} 只部分数据未更新` : ''}。`,
+          incomplete ? 'error' : 'info',
         );
         setStatus(
-          `已检查刷新 ${checked} 只已选基金，${updated} 只有更新${errors ? `，${errors} 只获取失败` : ''}`,
-          errors ? 'error' : 'ok',
+          `已检查刷新 ${checked} 只已选基金，${updated} 只有更新${incomplete ? `，${incomplete} 只部分数据未更新` : ''}`,
+          incomplete ? 'error' : 'ok',
         );
       } else {
         showMessage(
@@ -4825,14 +4854,14 @@
             : `已检查刷新 ${checked} 只已选基金，暂无净值更新（${Math.max(
                 0,
                 checked - fromCache,
-              )} 只检查了上游）${errors ? `，其中 ${errors} 只获取失败` : ''}。`,
-          errors ? 'error' : 'info',
+              )} 只检查了上游）${incomplete ? `；${incomplete} 只部分数据未更新` : ''}。`,
+          incomplete ? 'error' : 'info',
         );
         setStatus(
           fromCache === checked
             ? `已选的 ${checked} 只基金已是最新缓存`
-            : `检查刷新完成，暂无净值更新${errors ? `，${errors} 只获取失败` : ''}`,
-          errors ? 'error' : 'ok',
+            : `检查刷新完成，暂无净值更新${incomplete ? `，${incomplete} 只部分数据未更新` : ''}`,
+          incomplete ? 'error' : 'ok',
         );
       }
     } catch (err) {
@@ -4891,15 +4920,15 @@
       if (!response.ok) {
         throw new Error(data?.error || `批量删除失败（HTTP ${response.status}）`);
       }
-      const removedCodes = Array.isArray(data?.removed) ? data.removed : [];
-      const removedSet = new Set(removedCodes);
+      // 以提交的代码为准清理界面：即使上次请求已部分成功、重试时 removed 为空，也不会留下过期行。
+      const removedSet = new Set(codes);
       state.rows = state.rows.filter((row) => !removedSet.has(row.code));
       state.selectedCodes.clear();
       els.batchDeleteDialog.close();
       renderTable();
       renderSummary();
       showMessage(
-        `已批量移除 ${removedCodes.length} 只基金，并清理关联的购买记录、标记、备注和板块分类设置。`,
+        `已批量移除 ${codes.length} 只基金，并清理关联的购买记录、标记、备注和板块分类设置。`,
         'info',
       );
     } catch (err) {

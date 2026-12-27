@@ -5,5 +5,8 @@ data/purchases.json
 data/marks.json
 data/notes.json
 data/sectors.json
+data/*.bak
+data/*.corrupt-*
+data/.*.tmp
 *.log
 .DS_Store
