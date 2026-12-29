@@ -6005,31 +6005,25 @@
 
   window.setInterval(maybeAutoRefreshValuations, 30 * 1000);
 
-  // 返回顶部：顶部横幅滚出视口后显示右下角按钮；点击平滑回到页顶。
+  // 返回顶部：显隐由 styles.css 的 @container scroll-state() 纯 CSS 控制，这里只负责行为。
   if (els.backToTop && els.wrapper) {
-    const topbar = document.querySelector('.topbar');
-    const toggleBackToTop = (visible) => {
-      els.backToTop.classList.toggle('is-visible', visible);
-      // 按钮隐藏瞬间若焦点仍在按钮上（如用 Home 键滚回页顶），转移到表格区域避免焦点丢失。
-      if (!visible && document.activeElement === els.backToTop) {
-        els.wrapper.focus({ preventScroll: true });
-      }
-    };
-    if (topbar && 'IntersectionObserver' in window) {
-      new IntersectionObserver((entries) => {
-        toggleBackToTop(!entries[0]?.isIntersecting);
-      }).observe(topbar);
-    } else {
-      const updateBackToTop = () => toggleBackToTop(window.scrollY > 40);
-      window.addEventListener('scroll', updateBackToTop, { passive: true });
-      updateBackToTop();
-    }
     els.backToTop.addEventListener('click', () => {
       const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
       // 焦点随滚动回到表格区域；preventScroll 避免与平滑滚动冲突。
       els.wrapper.focus({ preventScroll: true });
     });
+    // 聚焦的按钮被 CSS 隐藏（如用 Home 键滚回页顶）时 Chrome 不触发任何事件直接丢焦点；
+    // 在到达顶部的滚动事件里把焦点转移到表格区域（早于 0.25s 的 visibility 过渡生效）。
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (document.activeElement === els.backToTop && !window.scrollY) {
+          els.wrapper.focus({ preventScroll: true });
+        }
+      },
+      { passive: true },
+    );
   }
 
   // 决定本地日期/时间的格式化；从这里启动
