@@ -4625,6 +4625,50 @@ tbody td.col-owned {
   text-align: center;
 }
 
+/* 返回顶部：顶部横幅滚出视口后显示（app.js 中用 IntersectionObserver 切换 is-visible）。 */
+.back-to-top {
+  position: fixed;
+  inset-inline-end: 20px;
+  inset-block-end: 20px;
+  z-index: 60;
+  inline-size: 44px;
+  block-size: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  color: var(--accent-strong);
+  background: var(--surface);
+  box-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.45);
+  cursor: pointer;
+  visibility: hidden;
+  opacity: 0;
+  translate: 0 12px;
+  transition: visibility 0.25s, opacity 0.25s ease, translate 0.25s ease;
+}
+
+.back-to-top.is-visible {
+  visibility: visible;
+  opacity: 1;
+  translate: 0 0;
+}
+
+.back-to-top:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.back-to-top:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.back-to-top svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
 /* --------------------------------------------------------------------------
    窄容器：表格转为卡片（容器查询，依据表格自身宽度而非视口）
    -------------------------------------------------------------------------- */
@@ -5031,6 +5075,16 @@ tbody td.col-owned {
   .notes {
     padding: 14px 16px;
   }
+
+  .back-to-top {
+    inset-inline-end: 14px;
+    inset-block-end: 14px;
+  }
+
+  /* 按钮悬浮在右下角，窄屏下给页脚留出空间避免被覆盖。 */
+  .footer {
+    padding-block-end: 64px;
+  }
 }
 
 @media (pointer: coarse) {
@@ -5099,7 +5153,8 @@ tbody td.col-owned {
   .mark-toggle,
   .theme-filter-chip,
   .purchase-lot,
-  .purchase-status {
+  .purchase-status,
+  .back-to-top {
     border: 1px solid CanvasText;
   }
 
