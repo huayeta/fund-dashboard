@@ -348,6 +348,15 @@
     return status || '限购 —';
   }
 
+  // 列内只展示最低购买金额那一档的申购费；大额优惠档在弹窗/预览中完整列出。
+  function purchaseFeeBadge(trade) {
+    const fees = Array.isArray(trade?.purchase?.fees) ? trade.purchase.fees : [];
+    const first = fees.find((fee) => fee.rate);
+    if (first?.rate) return `申购 ${first.rate}`;
+    const values = feePercentValues(fees);
+    return values.length ? `申购 ${Math.min(...values).toFixed(2)}%` : '';
+  }
+
   function isPurchaseRestricted(row) {
     const purchase = row?.trade?.purchase;
     if (!purchase) return false;
@@ -1396,7 +1405,7 @@
 
   function makeTradeCell(row, view) {
     const td = el('td', 'col-trade');
-    td.dataset.label = '卖出费 / 限购';
+    td.dataset.label = '费率 / 限购';
     if (!row.trade) {
       td.classList.add('na');
       td.textContent = '—';
@@ -1407,6 +1416,7 @@
       const tradeBtn = el('button', 'trade-summary');
       const feeBadge = redemptionFeeBadge(row.trade);
       const purchaseBadge = purchaseLimitSummary(row.trade);
+      const buyBadge = purchaseFeeBadge(row.trade);
       tradeBtn.type = 'button';
       tradeBtn.dataset.tradeCode = row.code;
       tradeBtn.setAttribute('aria-haspopup', 'dialog');
@@ -1414,12 +1424,13 @@
       tradeBtn.setAttribute('aria-describedby', 'tradePreview');
       tradeBtn.setAttribute(
         'aria-label',
-        `${feeBadge} ${purchaseBadge}，点击查看完整交易规则：${row.name || row.code}`,
+        `${feeBadge} ${purchaseBadge}${buyBadge ? ` ${buyBadge}` : ''}，点击查看完整交易规则：${row.name || row.code}`,
       );
       tradeBtn.append(
         el('span', 'trade-fee', feeBadge),
         el('span', `trade-limit${purchaseBadgeClass(row.trade)}`, purchaseBadge),
       );
+      if (buyBadge) tradeBtn.append(el('span', 'trade-buy', buyBadge));
       stack.append(tradeBtn);
     }
 
@@ -2811,13 +2822,32 @@
     const purchaseHead = el('div', 'trade-section-head');
     const purchaseStatus = purchase?.status || '状态未知';
     purchaseHead.append(
-      el('h3', null, '申购限购'),
+      el('h3', null, '申购费 / 限购'),
       el('span', 'trade-status', purchaseStatus),
     );
     purchaseSection.append(
       purchaseHead,
-      el('p', 'trade-section-sub', '限购金额通常按单个销售账户单日累计计算。'),
+      el(
+        'p',
+        'trade-section-sub',
+        '申购费按购买金额分档，费率为销售平台折扣后的价格；限购金额通常按单个销售账户单日累计计算。',
+      ),
     );
+
+    const purchaseFees = Array.isArray(purchase?.fees) ? purchase.fees : [];
+    if (purchaseFees.length) {
+      const list = el('dl', 'fee-list');
+      for (const fee of purchaseFees) {
+        const item = el('div', 'fee-row');
+        const amount = el('dd', null, fee.rate || '—');
+        if (fee.source) amount.append(el('span', 'fee-source', `原 ${fee.source}`));
+        item.append(el('dt', null, fee.condition || '申购费率'), amount);
+        list.append(item);
+      }
+      purchaseSection.append(list);
+    } else {
+      purchaseSection.append(el('p', 'trade-empty', '暂无申购费档位数据。'));
+    }
 
     const facts = el('dl', 'trade-facts');
     addTradeFact(facts, '申购状态', purchaseStatus);
@@ -2917,6 +2947,22 @@
     }
 
     const purchase = trade.purchase;
+    const previewPurchaseFees = Array.isArray(purchase?.fees) ? purchase.fees : [];
+    if (previewPurchaseFees.length) {
+      const buyHead = el('div', 'trade-preview-head');
+      buyHead.append(el('span', 'trade-preview-title', '申购买入费'));
+      preview.append(buyHead);
+      const buyList = el('dl', 'trade-preview-fees');
+      for (const fee of previewPurchaseFees) {
+        const item = el('div', 'trade-preview-row');
+        const amount = el('dd', null, fee.rate || '—');
+        if (fee.source) amount.append(el('span', 'fee-source', `原 ${fee.source}`));
+        item.append(el('dt', null, fee.condition || '申购费率'), amount);
+        buyList.append(item);
+      }
+      preview.append(buyList);
+    }
+
     const bits = [];
     if (purchase?.status) bits.push(purchase.status);
     if (isNum(purchase?.maxDailyAmount) && purchase.maxDailyAmount > 0) {

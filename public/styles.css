@@ -2663,13 +2663,18 @@ tbody td.col-owned {
   border-color: var(--gold);
 }
 
+.trade-summary:hover .trade-buy {
+  border-color: var(--ok);
+}
+
 .trade-summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
 .trade-fee,
-.trade-limit {
+.trade-limit,
+.trade-buy {
   display: inline-flex;
   align-items: center;
   padding: 2px 6px;
@@ -2679,6 +2684,12 @@ tbody td.col-owned {
   font-weight: 650;
   line-height: 1.4;
   white-space: nowrap;
+}
+
+.trade-buy {
+  border-color: var(--border);
+  background: var(--ok-bg);
+  color: var(--ok);
 }
 
 .trade-fee {
@@ -2855,6 +2866,10 @@ tbody td.col-owned {
 
 .trade-preview-row dd {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
   margin: 0;
   color: var(--text);
   font-size: 0.78rem;
@@ -3799,12 +3814,23 @@ tbody td.col-owned {
 
 .fee-row dd {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
   margin: 0;
   color: var(--text);
   font-size: 0.85rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* 申购费原价（折后价旁边的小字），赎回费档位不会渲染该元素。 */
+.fee-source {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 500;
 }
 
 .fee-special {
@@ -5137,6 +5163,7 @@ tbody td.col-owned {
   .valuation-stat-up,
   .valuation-stat-down,
   .mark-toggle,
+  .trade-buy,
   .theme-filter-chip {
     color: CanvasText;
   }
@@ -5156,6 +5183,7 @@ tbody td.col-owned {
   .trade-status,
   .trade-fee,
   .trade-limit,
+  .trade-buy,
   .trade-preview,
   .trade-preview-special,
   .holding-total,

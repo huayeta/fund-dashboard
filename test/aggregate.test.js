@@ -504,8 +504,44 @@ test('extractTradeInfo 提取卖出赎回费档位和限购金额', () => {
       status: '限大额',
       maxDailyAmount: 50000,
       notice: '单日累计购买上限50,000元。',
+      fees: [],
     },
   });
+});
+
+test('extractTradeInfo 提取申购买入费档位并保留原费率', () => {
+  const trade = extractTradeInfo({
+    rateInfo: {
+      SGZT: '开放申购',
+      SHZT: '开放赎回',
+      sg: [
+        { money: '购买金额 < 100万', rate: '0.08%', source: '0.80%', time: '' },
+        { money: '100万 ≤ 购买金额 < 500万', rate: '0.04%', source: '0.40%', time: '' },
+        { money: '购买金额 ≥ 500万', rate: '1000元/笔', source: '1000元/笔', time: '' },
+      ],
+      sh: [
+        { time: '持有期限 < 7天', rate: '1.50%', money: '' },
+        { time: '持有期限 ≥ 7天', rate: '0.00%', money: '' },
+      ],
+    },
+  });
+
+  assert.deepEqual(trade.purchase.fees, [
+    { condition: '购买金额 < 100万', rate: '0.08%', source: '0.80%' },
+    { condition: '100万 ≤ 购买金额 < 500万', rate: '0.04%', source: '0.40%' },
+    // 按笔固定收费时原价与折后价相同，不重复展示。
+    { condition: '购买金额 ≥ 500万', rate: '1000元/笔', source: null },
+  ]);
+  assert.equal(trade.redemption.fees.length, 2);
+
+  // 只有申购费、没有赎回与限购字段时仍应返回交易信息。
+  const onlyPurchaseFee = extractTradeInfo({
+    rateInfo: { sg: [{ money: '购买金额 < 100万', rate: '0.08%' }] },
+  });
+  assert.deepEqual(onlyPurchaseFee.purchase.fees, [
+    { condition: '购买金额 < 100万', rate: '0.08%', source: null },
+  ]);
+  assert.deepEqual(onlyPurchaseFee.redemption.fees, []);
 });
 
 test('extractTradeInfo 不把开放申购的占位上限当作限购，并保留特殊赎回费说明', () => {
@@ -529,6 +565,7 @@ test('extractTradeInfo 不把开放申购的占位上限当作限购，并保留
   assert.equal(trade.purchase.status, '开放申购');
   assert.equal(trade.purchase.maxDailyAmount, null);
   assert.equal(trade.purchase.notice, null);
+  assert.deepEqual(trade.purchase.fees, []);
   assert.equal(trade.redemption.fees.length, 2);
   assert.equal(trade.redemption.fees[1].condition, special);
 
@@ -952,6 +989,7 @@ test('buildRow 将卖出赎回费与申购限购写入 trade 字段', () => {
     SGZT: '限大额',
     SHZT: '开放赎回',
     MAXSG: '50000.0',
+    sg: [{ money: '购买金额 < 100万', rate: '0.08%', source: '0.80%' }],
     sh: [
       { time: '持有期限 < 7天', rate: '1.50%' },
       { time: '持有期限 ≥ 30天', rate: '0.00%' },
@@ -974,6 +1012,7 @@ test('buildRow 将卖出赎回费与申购限购写入 trade 字段', () => {
       status: '限大额',
       maxDailyAmount: 50000,
       notice: '单日累计购买上限50,000元。',
+      fees: [{ condition: '购买金额 < 100万', rate: '0.08%', source: '0.80%' }],
     },
   });
   assert.equal(row.available, true);
