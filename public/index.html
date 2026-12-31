@@ -17,6 +17,7 @@
     <script src="/ranking.js" defer></script>
     <script src="/purchase-calc.js" defer></script>
     <script src="/top-stocks.js" defer></script>
+    <script src="/rank-page.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -83,6 +84,32 @@
     </header>
 
     <main class="page">
+      <div class="main-tabs">
+        <div class="main-tablist" id="mainTablist" role="tablist" aria-label="基金看板视图">
+          <button
+            type="button"
+            class="main-tab"
+            id="watchlistTab"
+            role="tab"
+            aria-selected="true"
+            aria-controls="watchlistPanel"
+            tabindex="0"
+          >
+            自选基金
+          </button>
+          <button
+            type="button"
+            class="main-tab"
+            id="rankTab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="rankPanel"
+            tabindex="-1"
+          >
+            基金排行
+          </button>
+        </div>
+        <div class="main-tabpanel" id="watchlistPanel" role="tabpanel" aria-labelledby="watchlistTab">
       <section class="toolbar" aria-labelledby="toolbarTitle">
         <h2 class="visually-hidden" id="toolbarTitle">管理自选基金</h2>
 
@@ -679,6 +706,166 @@
     <footer class="footer">
       <p>基金数据看板 · 数据缓存 5 分钟 · 需要手动刷新可获取最新净值</p>
     </footer>
+        </div>
+
+        <div class="main-tabpanel" id="rankPanel" role="tabpanel" aria-labelledby="rankTab" hidden>
+          <section class="rank-dashboard" aria-labelledby="rankTitle">
+            <div class="table-card rank-card" id="rankCard">
+              <header class="rank-head">
+                <div class="rank-head-copy">
+                  <p class="rank-kicker">全市场基金 · 公开数据</p>
+                  <h2 id="rankTitle">基金排行</h2>
+                  <p class="sub" id="rankSummary">首次打开排行时加载全市场基金数据。</p>
+                </div>
+                <div class="rank-head-actions">
+                  <button
+                    type="button"
+                    class="btn rank-refresh-btn"
+                    id="rankRefreshBtn"
+                    title="绕过服务端缓存，重新获取当前排行"
+                  >
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M20 11a8 8 0 1 0-2.34 5.66M20 5v6h-6"
+                        stroke="currentColor"
+                        stroke-width="1.9"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                    <span>刷新排行</span>
+                  </button>
+                  <p class="rank-action-message" id="rankActionMessage" hidden></p>
+                </div>
+              </header>
+
+              <div class="rank-filters">
+                <div class="rank-filter-row">
+                  <span class="rank-filter-label" id="rankViewLabel">排行类型</span>
+                  <div
+                    class="rank-view-switch"
+                    id="rankViewBar"
+                    role="group"
+                    aria-labelledby="rankViewLabel"
+                  >
+                    <button type="button" class="rank-chip rank-view-chip" data-rank-view="sy" aria-pressed="true">
+                      收益排行
+                    </button>
+                    <button type="button" class="rank-chip rank-view-chip" data-rank-view="dt" aria-pressed="false">
+                      定投排行
+                    </button>
+                  </div>
+                </div>
+
+                <div class="rank-filter-row">
+                  <span class="rank-filter-label" id="rankCategoryLabel">基金类型</span>
+                  <div
+                    class="rank-chip-group"
+                    id="rankCategoryBar"
+                    role="group"
+                    aria-labelledby="rankCategoryLabel"
+                  >
+                    <button type="button" class="rank-chip" data-rank-category="all" aria-pressed="true">全部</button>
+                    <button type="button" class="rank-chip" data-rank-category="stock" aria-pressed="false">股票</button>
+                    <button type="button" class="rank-chip" data-rank-category="mixed" aria-pressed="false">混合</button>
+                    <button type="button" class="rank-chip" data-rank-category="index" aria-pressed="false">指数</button>
+                    <button type="button" class="rank-chip" data-rank-category="bond" aria-pressed="false">债券</button>
+                    <button type="button" class="rank-chip" data-rank-category="money" aria-pressed="false">货币</button>
+                    <button type="button" class="rank-chip" data-rank-category="qdii" aria-pressed="false">QDII</button>
+                    <button type="button" class="rank-chip" data-rank-category="fof" aria-pressed="false">FOF</button>
+                    <button type="button" class="rank-chip" data-rank-category="commodity" aria-pressed="false">商品</button>
+                    <button type="button" class="rank-chip" data-rank-category="reits" aria-pressed="false">REITs</button>
+                    <button type="button" class="rank-chip" data-rank-category="hongkong" aria-pressed="false">香港基金</button>
+                    <button type="button" class="rank-chip" data-rank-category="other" aria-pressed="false">其他属性</button>
+                  </div>
+                </div>
+
+                <div class="rank-filter-row rank-subtype-row" id="rankSubtypeRow" hidden>
+                  <span class="rank-filter-label" id="rankSubtypeLabel">细分类型</span>
+                  <div
+                    class="rank-chip-group"
+                    id="rankSubtypeBar"
+                    role="group"
+                    aria-labelledby="rankSubtypeLabel"
+                  ></div>
+                </div>
+
+                <div class="rank-filter-row" id="rankPeriodRow" hidden>
+                  <span class="rank-filter-label" id="rankPeriodLabel">定投周期</span>
+                  <div
+                    class="rank-chip-group"
+                    id="rankPeriodBar"
+                    role="group"
+                    aria-labelledby="rankPeriodLabel"
+                  >
+                    <button type="button" class="rank-chip" data-rank-period="1y" aria-pressed="true">近1年</button>
+                    <button type="button" class="rank-chip" data-rank-period="2y" aria-pressed="false">近2年</button>
+                    <button type="button" class="rank-chip" data-rank-period="3y" aria-pressed="false">近3年</button>
+                    <button type="button" class="rank-chip" data-rank-period="5y" aria-pressed="false">近5年</button>
+                  </div>
+                </div>
+
+                <p class="rank-filter-note" id="rankFilterNote">
+                  点击表头可切换排序：首次点击按降序，再次点击切换升序。
+                </p>
+              </div>
+
+              <div class="rank-table-topline">
+                <p class="rank-scroll-hint">可左右滑动查看全部指标，基金名称列保持可见。</p>
+              </div>
+
+              <div
+                class="rank-scroll"
+                id="rankTableRegion"
+                role="region"
+                aria-labelledby="rankTableCaption"
+                tabindex="0"
+              >
+                <table class="rank-table" id="rankTable" data-view="sy">
+                  <caption class="visually-hidden" id="rankTableCaption">
+                    基金排行
+                  </caption>
+                  <colgroup id="rankCols"></colgroup>
+                  <thead id="rankHead"></thead>
+                  <tbody id="rankBody"></tbody>
+                </table>
+              </div>
+
+              <div class="rank-state" id="rankState" hidden>
+                <div class="rank-state-mark" id="rankStateMark" aria-hidden="true">!</div>
+                <h3 id="rankStateTitle">排行暂时无法加载</h3>
+                <p id="rankStateMessage"></p>
+                <button type="button" class="btn rank-retry-btn" id="rankRetryBtn">重新加载</button>
+              </div>
+
+              <div class="rank-pagination" id="rankPagination">
+                <p class="rank-page-info" id="rankPageInfo">—</p>
+                <div class="rank-pagination-controls">
+                  <label class="rank-page-size" for="rankPageSize">
+                    每页
+                    <select id="rankPageSize">
+                      <option value="10">10 条</option>
+                      <option value="20" selected>20 条</option>
+                      <option value="50">50 条</option>
+                    </select>
+                  </label>
+                  <nav class="rank-pager" id="rankPager" aria-label="基金排行分页"></nav>
+                </div>
+              </div>
+
+              <footer class="rank-card-footer">
+                <p id="rankMethodNote">
+                  收益、净值与规模为天天基金排行接口返回口径；货币基金中部分特殊品种缺失的指标以“—”表示。
+                </p>
+                <p>
+                  基金类型与细分类型来自天天基金基金类型字典接口，排行数据来自公开排行接口；全市场排行与“自选基金”内的分类排名口径不同，历史业绩不代表未来表现，不构成投资建议。
+                </p>
+              </footer>
+            </div>
+            <p class="visually-hidden" id="rankLive" role="status" aria-live="polite" aria-atomic="true"></p>
+          </section>
+        </div>
+      </div>
     </main>
 
     <button type="button" class="back-to-top" id="backToTop" aria-label="返回顶部" title="返回顶部">

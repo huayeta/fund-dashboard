@@ -44,6 +44,16 @@ const {
 const { createTiantianClient } = require('./lib/tiantian');
 const { createHolidayCalendar } = require('./lib/holiday');
 const {
+  RankQueryError,
+  RankUpstreamError,
+  parseRankQuery,
+  createRankClient,
+} = require('./lib/rank');
+const {
+  FundTypeUpstreamError,
+  createFundTypeClient,
+} = require('./lib/fund-types');
+const {
   CorruptDataError,
   SAVE_ERROR_MESSAGE,
   StorageError,
@@ -57,6 +67,10 @@ const OVERVIEW_TTL_MS = Number(process.env.OVERVIEW_TTL_MS || 6 * 60 * 60 * 1000
 const POSITION_TTL_MS = Number(process.env.POSITION_TTL_MS || 24 * 60 * 60 * 1000);
 const AI_TTL_MS = Number(process.env.AI_TTL_MS || 6 * 60 * 60 * 1000);
 const DURATION_TTL_MS = Number(process.env.DURATION_TTL_MS || 30 * 60 * 1000);
+const RANK_CACHE_TTL_MS = Number(process.env.RANK_CACHE_TTL_MS || 60 * 1000);
+const FUND_TYPES_CACHE_TTL_MS = Number(
+  process.env.FUND_TYPES_CACHE_TTL_MS || 6 * 60 * 60 * 1000,
+);
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 20000);
 const FUND_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.FUND_CONCURRENCY || 4)));
 const MAX_WATCHLIST = Math.max(1, Math.min(400, Number(process.env.MAX_WATCHLIST || 400)));
@@ -86,6 +100,14 @@ const AUTO_CHECK_TIMES = new Set(
 // TiantianFundApi 中的六个数据接口和债券久期接口已迁入 lib/tiantian.js；另加一个 AI 基金解读兜底接口。
 const tiantian = createTiantianClient({ timeoutMs: UPSTREAM_TIMEOUT_MS });
 const holidayCalendar = createHolidayCalendar({ timeoutMs: 5000 });
+const rankClient = createRankClient({
+  timeoutMs: UPSTREAM_TIMEOUT_MS,
+  cacheTtlMs: RANK_CACHE_TTL_MS,
+});
+const fundTypeClient = createFundTypeClient({
+  timeoutMs: UPSTREAM_TIMEOUT_MS,
+  cacheTtlMs: FUND_TYPES_CACHE_TTL_MS,
+});
 const UPSTREAM_CALLS = Object.freeze({
   jjxqy1_2: tiantian.getFundOverview, // 基金概况、阶段涨幅、特色数据
   jjxqy2: tiantian.getFundPosition, // 持仓与资产配置
@@ -1348,6 +1370,52 @@ async function handleWatchlistBatchRemove(req, res) {
   sendJson(res, 200, { codes: saved, removed, cleared });
 }
 
+async function handleFundRank(req, res, url) {
+  let query;
+  try {
+    query = parseRankQuery(url.searchParams);
+  } catch (err) {
+    if (err instanceof RankQueryError) throw new HttpError(400, err.message);
+    throw err;
+  }
+  try {
+    const data = await rankClient.getRank(query);
+    sendJson(res, 200, data);
+  } catch (err) {
+    console.error(new Date().toISOString(), '基金排行上游请求失败', {
+      query,
+      message: err?.message,
+      cause: err?.cause?.code || err?.cause?.message,
+    });
+    sendJson(res, 502, {
+      error:
+        err instanceof RankUpstreamError
+          ? err.message
+          : '基金排行数据暂时不可用，请稍后重试',
+    });
+  }
+}
+
+async function handleFundTypes(req, res, url) {
+  const refreshText = url.searchParams.get('refresh');
+  const refresh =
+    refreshText !== null && ['1', 'true', 'yes', 'on'].includes(refreshText.toLowerCase());
+  try {
+    sendJson(res, 200, await fundTypeClient.getTypes({ refresh }));
+  } catch (err) {
+    console.error(new Date().toISOString(), '基金类型字典请求失败', {
+      message: err?.message,
+      cause: err?.cause?.code || err?.cause?.message,
+    });
+    sendJson(res, 502, {
+      error:
+        err instanceof FundTypeUpstreamError
+          ? err.message
+          : '基金类型数据暂时不可用，请稍后重试',
+    });
+  }
+}
+
 async function handleApi(req, res, url, pathname) {
   if (pathname === '/api/health') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
@@ -1371,6 +1439,16 @@ async function handleApi(req, res, url, pathname) {
   if (pathname === '/api/funds') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
     return handleFunds(req, res, url);
+  }
+
+  if (pathname === '/api/fund-rank') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleFundRank(req, res, url);
+  }
+
+  if (pathname === '/api/fund-types') {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleFundTypes(req, res, url);
   }
 
   const growthMatch = /^\/api\/funds\/([^/]+)\/growth$/.exec(pathname);

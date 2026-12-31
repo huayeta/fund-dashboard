@@ -43,6 +43,9 @@
     },
   };
 
+  // 排行页新增或移除了自选基金后，等当前自选请求结束再静默同步一次列表。
+  let pendingExternalWatchlistReload = false;
+
   const els = {
     status: document.querySelector('.status'),
     statusText: document.getElementById('statusText'),
@@ -5071,7 +5074,14 @@
     } finally {
       state.loading = false;
       if (!silent) setLoadingUi(false);
+      flushPendingExternalWatchlistReload();
     }
+  }
+
+  function flushPendingExternalWatchlistReload() {
+    if (!pendingExternalWatchlistReload) return;
+    pendingExternalWatchlistReload = false;
+    loadFunds({ check: true });
   }
 
   async function refreshSelectedFunds({ refresh = false } = {}) {
@@ -5165,6 +5175,7 @@
       state.loading = false;
       setLoadingUi(false);
       scheduleNavAutoRefresh({ finalized: navFinalized });
+      flushPendingExternalWatchlistReload();
     }
   }
 
@@ -5420,7 +5431,13 @@
   // 事件绑定
   // ---------------------------------------------------------------------------
 
-  els.refreshBtn.addEventListener('click', () => loadFunds({ refresh: true }));
+  els.refreshBtn.addEventListener('click', () => {
+    if (window.fundRankPage?.isActive()) {
+      window.fundRankPage.refresh();
+      return;
+    }
+    loadFunds({ refresh: true });
+  });
   els.checkBtn.addEventListener('click', () => loadFunds({ check: true }));
 
   els.filterInput.addEventListener('input', () => applyFilter(els.filterInput.value));
@@ -6229,13 +6246,24 @@
 
   window.setInterval(maybeAutoRefreshValuations, 30 * 1000);
 
+  window.addEventListener('fund-dashboard:watchlist-changed', () => {
+    if (state.loading) {
+      pendingExternalWatchlistReload = true;
+      return;
+    }
+    loadFunds({ check: true });
+  });
+
   // 返回顶部：显隐由 styles.css 的 @container scroll-state() 纯 CSS 控制，这里只负责行为。
   if (els.backToTop && els.wrapper) {
     els.backToTop.addEventListener('click', () => {
       const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
       // 焦点随滚动回到表格区域；preventScroll 避免与平滑滚动冲突。
-      els.wrapper.focus({ preventScroll: true });
+      const rankFocusTarget = window.fundRankPage?.isActive()
+        ? window.fundRankPage.focusTarget()
+        : null;
+      (rankFocusTarget || els.wrapper).focus({ preventScroll: true });
     });
     // 聚焦的按钮被 CSS 隐藏（如用 Home 键滚回页顶）时 Chrome 不触发任何事件直接丢焦点；
     // 在到达顶部的滚动事件里把焦点转移到表格区域（早于 0.25s 的 visibility 过渡生效）。
@@ -6243,7 +6271,10 @@
       'scroll',
       () => {
         if (document.activeElement === els.backToTop && !window.scrollY) {
-          els.wrapper.focus({ preventScroll: true });
+          const rankFocusTarget = window.fundRankPage?.isActive()
+            ? window.fundRankPage.focusTarget()
+            : null;
+          (rankFocusTarget || els.wrapper).focus({ preventScroll: true });
         }
       },
       { passive: true },
