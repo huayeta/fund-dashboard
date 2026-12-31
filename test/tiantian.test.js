@@ -23,6 +23,10 @@ function mockClient(payloads, options = {}) {
       calls.push({ url: String(url), init });
       const index = calls.length - 1;
       const payload = Array.isArray(payloads) ? payloads[index] : payloads;
+      // { __text } 用于模拟网页端脚本：每次生成新的 Response，body 可重复读取。
+      if (payload && typeof payload === 'object' && typeof payload.__text === 'string') {
+        return new Response(payload.__text, { status: 200 });
+      }
       if (payload instanceof Response || (payload && typeof payload.text === 'function')) return payload;
       if (payload instanceof Error) throw payload;
       return new Response(JSON.stringify(payload ?? {}), {
@@ -141,19 +145,51 @@ test('getFundInterpretation 用 GET 只传 fundCode 调用 AI 基金解读接口
   assert.equal(init.headers.validmark, VALIDMARK);
 });
 
-test('getFundHistory 用 POST 表单调用 fundMNHisNetList 并透传分页参数', async () => {
-  const data = { Datas: [{ FSRQ: '2026-12-18', DWJZ: '1.6643', JZZZL: '0.63' }], ErrCode: 0, Success: true };
-  const { client, calls } = mockClient(data);
+test('getFundHistory 优先解析网页端净值走势并按分页切片', async () => {
+  const script =
+    'var Data_netWorthTrend = [{"x":1798560000000,"y":3.151,"equityReturn":-0.2},{"x":1798646400000,"y":3.157,"equityReturn":0.19}];';
+  const { client, calls } = mockClient({ __text: script });
+  const first = await client.getFundHistory({ FCODE: '110022', pageIndex: 1, pagesize: 1 });
+
+  assert.deepEqual(first, {
+    Datas: [{ FSRQ: '2026-12-31', DWJZ: '3.157', JZZZL: '0.19' }],
+    TotalCount: 2,
+  });
+  const { url, init } = calls[0];
+  assert.match(url, /^https:\/\/fund\.eastmoney\.com\/pingzhongdata\/110022\.js/);
+  assert.equal(init.method, 'GET');
+  assert.equal(init.headers.Referer, 'https://fund.eastmoney.com/110022.html');
+
+  const second = await client.getFundHistory({ FCODE: '110022', pageIndex: 2, pagesize: 1 });
+  assert.deepEqual(second.Datas, [{ FSRQ: '2026-12-30', DWJZ: '3.151', JZZZL: '-0.2' }]);
+  assert.equal(second.TotalCount, 2);
+});
+
+test('getFundHistory 对货币基金改用每万份收益序列', async () => {
+  const script = 'var Data_millionCopiesIncome = [[1798560000000,0.207],[1798646400000,0.2056]];';
+  const { client } = mockClient({ __text: script });
+  const result = await client.getFundHistory({ FCODE: '000198', pageIndex: 1, pagesize: 20 });
+  assert.deepEqual(result.Datas, [
+    { FSRQ: '2026-12-31', DWJZ: '0.2056', JZZZL: '--' },
+    { FSRQ: '2026-12-30', DWJZ: '0.207', JZZZL: '--' },
+  ]);
+  assert.equal(result.TotalCount, 2);
+});
+
+test('getFundHistory 在网页端不可用时回退 fundMNHisNetList', async () => {
+  const data = {
+    Datas: [{ FSRQ: '2026-12-18', DWJZ: '1.6643', JZZZL: '0.63' }],
+    ErrCode: 0,
+    Success: true,
+  };
+  const { client, calls } = mockClient([new Response('not found', { status: 404 }), data]);
   const result = await client.getFundHistory({ FCODE: '025687', pageIndex: 1, pagesize: 240 });
 
   assert.deepEqual(result, data);
-  const { url, init } = calls[0];
-  assert.equal(url, ENDPOINTS.fundMNHisNetList);
-  assert.equal(url, 'https://fundmobapi.eastmoney.com/FundMNewApi/FundMNHisNetList');
-  assert.equal(init.method, 'POST');
-  assert.match(init.headers['Content-Type'], /^application\/x-www-form-urlencoded/);
-  assert.equal(init.headers.validmark, VALIDMARK);
-  const form = formOf(init);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /pingzhongdata\/025687\.js/);
+  assert.equal(calls[1].url, ENDPOINTS.fundMNHisNetList);
+  const form = formOf(calls[1].init);
   assert.equal(form.FCODE, '025687');
   assert.equal(form.pageIndex, '1');
   assert.equal(form.pagesize, '240');
@@ -313,15 +349,19 @@ test('getSinaFundValuations 批量请求新浪估值并解析涨跌与时间', a
 });
 
 test('各接口响应互不串用，同一 client 可连续调用并返回新的 JSON', async () => {
-  const { client, calls } = mockClient([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }]);
+  const trend = 'var Data_netWorthTrend = [{"x":1798560000000,"y":1,"equityReturn":0}];';
+  const { client, calls } = mockClient([{ n: 1 }, { n: 2 }, { __text: trend }, { n: 4 }]);
   assert.deepEqual(await client.getFundOverview({ fcode: '000001' }), { n: 1 });
   assert.deepEqual(await client.getFundPosition({ fcode: '000001' }), { n: 2 });
-  assert.deepEqual(await client.getFundHistory({ FCODE: '000001' }), { n: 3 });
+  assert.deepEqual(await client.getFundHistory({ FCODE: '000001' }), {
+    Datas: [{ FSRQ: '2026-12-30', DWJZ: '1', JZZZL: '0' }],
+    TotalCount: 1,
+  });
   assert.deepEqual(await client.searchFunds({ key: '华夏' }), { n: 4 });
   assert.equal(calls.length, 4);
   assert.deepEqual(
     calls.map((c) => new URL(c.url).origin),
-    ['https://dgs.tiantianfunds.com', 'https://dgs.tiantianfunds.com', 'https://fundmobapi.eastmoney.com', 'https://fundsuggest.eastmoney.com'],
+    ['https://dgs.tiantianfunds.com', 'https://dgs.tiantianfunds.com', 'https://fund.eastmoney.com', 'https://fundsuggest.eastmoney.com'],
   );
 });
 

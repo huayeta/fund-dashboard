@@ -172,6 +172,15 @@ test('五类数据写盘失败都返回明确错误，内存与磁盘保留旧�
   }
 });
 
+test('AI 摘要按需接口校验基金代码与请求方法', async () => {
+  const badCode = await request('GET', '/api/funds/abc/ai');
+  assert.equal(badCode.status, 400);
+  assert.match(badCode.body.error, /基金代码格式不正确/);
+
+  const badMethod = await request('POST', '/api/funds/003983/ai');
+  assert.equal(badMethod.status, 405);
+});
+
 test('删除自选时关联记录清理中途失败可安全重试，不误报完成', async () => {
   const code = '222222';
   assert.equal((await request('POST', '/api/watchlist', { code })).status, 200);

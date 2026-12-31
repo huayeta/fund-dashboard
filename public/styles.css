@@ -2374,7 +2374,8 @@ td.col-valuation {
   color: var(--muted);
 }
 
-.nav-meta {
+.nav-meta,
+.nav-size {
   display: block;
   color: var(--muted);
   font-size: 0.6rem;
@@ -2382,6 +2383,10 @@ td.col-valuation {
   line-height: 1.35;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.nav-size {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 持有 / 购买记录 */
@@ -3486,6 +3491,35 @@ tbody td.col-owned {
   line-height: 1.8;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* AI 摘要按需加载时的占位状态 */
+.ai-summary-loading,
+.ai-summary-empty {
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.7;
+}
+
+.ai-summary-loading::before {
+  content: "";
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ai-loading-pulse 1s ease-in-out infinite;
+}
+
+@keyframes ai-loading-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .ai-dialog .growth-dialog-note {

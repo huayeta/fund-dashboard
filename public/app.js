@@ -296,6 +296,14 @@
     return `${Math.round(value).toLocaleString('zh-CN')}元`;
   }
 
+  // 基金规模（元）→ 紧凑展示，固定两位小数，便于纵向比较。
+  function formatFundSize(value) {
+    if (!isNum(value) || value <= 0) return '';
+    if (value >= 1e8) return `${(value / 1e8).toFixed(2)}亿`;
+    if (value >= 1e4) return `${(value / 1e4).toFixed(2)}万`;
+    return `${Math.round(value).toLocaleString('zh-CN')}元`;
+  }
+
   function formatValuationTime(valuation) {
     const date = String(valuation?.date || '').trim();
     const time = String(valuation?.time || '').trim();
@@ -1695,28 +1703,25 @@
     if (noteButton) nameTd.append(noteButton);
     const themes = Array.isArray(row.relatedThemes) ? row.relatedThemes : [];
     const primaryTheme = typeof row.primaryTheme === 'string' ? row.primaryTheme : null;
-    if (themes.length || primaryTheme || row.aiSummary?.text) {
-      const extras = el('div', 'fund-extras');
-      if (themes.length || primaryTheme) {
-        extras.append(makeThemeChips(themes, 'fund-themes', { primaryTheme }));
-      }
-      if (row.aiSummary?.text) {
-        const aiBtn = el('button', 'ai-chip', 'AI 秒懂');
-        aiBtn.type = 'button';
-        aiBtn.dataset.aiCode = row.code;
-        aiBtn.setAttribute('aria-haspopup', 'dialog');
-        aiBtn.setAttribute('aria-controls', 'aiDialog');
-        aiBtn.setAttribute(
-          'aria-label',
-          `查看 ${row.name || row.code} 的 AI 秒懂基金摘要`,
-        );
-        aiBtn.title = row.aiSummary.reportDate
-          ? `AI 秒懂基金（报告期 ${row.aiSummary.reportDate}）`
-          : 'AI 秒懂基金';
-        extras.append(aiBtn);
-      }
-      nameTd.append(extras);
+    const extras = el('div', 'fund-extras');
+    if (themes.length || primaryTheme) {
+      extras.append(makeThemeChips(themes, 'fund-themes', { primaryTheme }));
     }
+    // AI 摘要按需加载：没有摘要时按钮仍然显示，点击后才请求兜底接口。
+    const aiBtn = el('button', 'ai-chip', 'AI 秒懂');
+    aiBtn.type = 'button';
+    aiBtn.dataset.aiCode = row.code;
+    aiBtn.setAttribute('aria-haspopup', 'dialog');
+    aiBtn.setAttribute('aria-controls', 'aiDialog');
+    aiBtn.setAttribute(
+      'aria-label',
+      `查看 ${row.name || row.code} 的 AI 秒懂基金摘要`,
+    );
+    aiBtn.title = row.aiSummary?.reportDate
+      ? `AI 秒懂基金（报告期 ${row.aiSummary.reportDate}）`
+      : 'AI 秒懂基金（点击加载）';
+    extras.append(aiBtn);
+    nameTd.append(extras);
     tr.append(nameTd);
     tr.append(makeStreakCell(row));
     tr.append(makeValuationCell(row));
@@ -1788,6 +1793,14 @@
     );
     const navMeta = [row.type, row.company].filter(Boolean);
     if (navMeta.length) navStack.append(el('span', 'nav-meta', navMeta.join(' · ')));
+    const sizeText = formatFundSize(row.fundSize?.value);
+    if (sizeText) {
+      const size = el('span', 'nav-size', `规模 ${sizeText}`);
+      size.title = row.fundSize.reportDate
+        ? `基金规模 ${sizeText}（${row.fundSize.reportDate} 报告期）`
+        : `基金规模 ${sizeText}`;
+      navStack.append(size);
+    }
     navTd.append(navStack);
     tr.append(navTd);
 
@@ -4641,38 +4654,94 @@
     }
   }
 
-  function showAiDialog(code) {
-    hideTradePreview();
-    const row = state.rows.find((item) => item.code === code);
-    if (!row?.aiSummary?.text) return;
-    els.aiDialogTitle.textContent = row.name || `基金 ${row.code}`;
+  function updateAiDialogMeta(row) {
     els.aiDialogMeta.textContent = [
       row.code,
       row.type,
       row.company,
-      row.aiSummary.reportDate
-        ? `报告期 ${row.aiSummary.reportDate}`
-        : 'AI 基金解读',
+      row.aiSummary?.reportDate ? `报告期 ${row.aiSummary.reportDate}` : 'AI 基金解读',
     ]
       .filter(Boolean)
       .join(' · ');
+  }
 
+  function renderAiDialogBody(row, { loading = false, error = '' } = {}) {
+    const body = els.aiDialogBody;
+    body.replaceChildren();
+    if (loading) {
+      body.append(el('p', 'ai-summary-loading', '正在加载 AI 基金解读…'));
+      return;
+    }
+    if (row.aiSummary?.text) {
+      body.append(el('p', 'ai-summary-text', row.aiSummary.text));
+      return;
+    }
+    body.append(el('p', 'ai-summary-empty', error || '暂无该基金的 AI 摘要。'));
+  }
+
+  function renderAiDialogThemes(row) {
     const themes = Array.isArray(row.relatedThemes) ? row.relatedThemes : [];
     els.aiDialogThemes.replaceChildren();
-    if (themes.length) {
-      const chips = makeThemeChips(themes, 'ai-theme-chips', {
-        interactive: false,
-      });
-      els.aiDialogThemes.replaceChildren(...chips.children);
-      els.aiDialogThemes.hidden = false;
-    } else {
+    if (!themes.length) {
       els.aiDialogThemes.hidden = true;
+      return;
     }
+    const chips = makeThemeChips(themes, 'ai-theme-chips', { interactive: false });
+    els.aiDialogThemes.replaceChildren(...chips.children);
+    els.aiDialogThemes.hidden = false;
+  }
 
-    els.aiDialogBody.replaceChildren(
-      el('p', 'ai-summary-text', row.aiSummary.text),
-    );
+  let aiDialogCode = null;
+
+  async function showAiDialog(code) {
+    hideTradePreview();
+    const row = state.rows.find((item) => item.code === code);
+    if (!row) return;
+    aiDialogCode = code;
+    els.aiDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    updateAiDialogMeta(row);
+    renderAiDialogThemes(row);
+    renderAiDialogBody(row);
     if (!els.aiDialog.open) els.aiDialog.showModal();
+
+    // 已有摘要或正在加载时不重复请求。
+    if (row.aiSummary?.text || row.aiLoading) return;
+    row.aiLoading = true;
+    renderAiDialogBody(row, { loading: true });
+    try {
+      const response = await fetch(`/api/funds/${encodeURIComponent(code)}/ai`, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        /* 非 JSON 响应在下面统一报错 */
+      }
+      if (!response.ok) {
+        throw new Error(data?.error || `AI 摘要加载失败（HTTP ${response.status}）`);
+      }
+      row.aiSummary = data?.aiSummary || null;
+      if (aiDialogCode === code) {
+        updateAiDialogMeta(row);
+        renderAiDialogBody(row);
+      }
+      const button = els.tbody.querySelector(`button[data-ai-code="${CSS.escape(code)}"]`);
+      if (button) {
+        button.title = row.aiSummary?.reportDate
+          ? `AI 秒懂基金（报告期 ${row.aiSummary.reportDate}）`
+          : 'AI 秒懂基金';
+      }
+    } catch (err) {
+      if (aiDialogCode === code) {
+        renderAiDialogBody(row, {
+          error: `${err.message || '网络错误'}，可关闭后重试。`,
+        });
+      }
+    } finally {
+      row.aiLoading = false;
+    }
   }
 
   function showValuationDialog(code) {
@@ -5756,6 +5825,9 @@
   };
   els.compareDialog.addEventListener('click', handleCompareSortClick);
   els.aiDialogClose.addEventListener('click', () => els.aiDialog.close());
+  els.aiDialog.addEventListener('close', () => {
+    aiDialogCode = null;
+  });
   els.holdingsDialogClose.addEventListener('click', () => els.holdingsDialog.close());
   els.durationDialogClose.addEventListener('click', () => els.durationDialog.close());
   els.durationDialog.addEventListener('close', () => {

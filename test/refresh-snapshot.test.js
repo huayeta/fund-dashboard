@@ -287,39 +287,60 @@ test('全部核心接口成功但解析异常时仍保留上次完整快照，�
   assert.equal(fx.states.get(CODE).row.name, '新基金');
 });
 
-test('可选久期与 AI 解读失败时沿用旧值，并明确标记未完全刷新', async () => {
+test('可选久期失败时沿用旧值；AI 摘要改为按需加载，不再自动请求兜底接口', async () => {
   const fx = createFixture();
   fx.current.overview.data.baseInfo[0].FTYPE = '债券型';
   fx.current.position = position({ stock: '0', holding: '旧债券' });
-  fx.current.interpretation = '旧解读';
   const first = await fx.refresh();
   assert.equal(first.row.category, 'bond');
   assert.equal(first.row.bondDuration.estimated.value, 2.5);
-  assert.equal(first.row.aiSummary.text, '旧解读');
+  assert.equal(first.row.aiSummary, null, '持仓没有 AI 摘要时不自动请求兜底');
+  assert.equal(
+    fx.calls.some((call) => call.name === 'fundInterpretationV2'),
+    false,
+    '全量刷新不应调用 fundInterpretationV2',
+  );
   assert.equal(first.meta.error, false);
 
   await fx.refresh();
   fx.current.duration.estimated.duration = 1.8;
-  fx.current.interpretation = '新解读';
   fx.failing.add('duration');
-  fx.failing.add('interpretation');
   const result = await fx.refresh();
   assert.equal(result.row.bondDuration.estimated.value, 2.5);
-  assert.equal(result.row.aiSummary.text, '旧解读');
-  assert.deepEqual(result.row.staleSources, ['bondDuration', 'aiSummary']);
+  assert.deepEqual(result.row.staleSources, ['bondDuration']);
   assert.equal(result.meta.partial, true);
   assert.equal(result.meta.error, false, '可选数据失败不阻断核心数据刷新');
-  assert.equal(result.meta.fullyRefreshed, true, '债券久期和 AI 解读不阻断核心数据刷新');
+  assert.equal(result.meta.fullyRefreshed, true, '债券久期不阻断核心数据刷新');
   assert.ok(result.row.warnings.some((warning) => warning.includes('债券久期')));
-  assert.ok(result.row.warnings.some((warning) => warning.includes('AI 基金解读')));
+  assert.equal(
+    result.row.warnings.some((warning) => warning.includes('AI 基金解读')),
+    false,
+    '不再自动刷新 AI 解读，因此不会产生相关提示',
+  );
 
   fx.failing.delete('duration');
-  fx.failing.delete('interpretation');
   const retried = await fx.refresh();
   assert.equal(retried.row.bondDuration.estimated.value, 1.8);
-  assert.equal(retried.row.aiSummary.text, '新解读');
   assert.equal(retried.meta.error, false);
   assert.equal(retried.meta.partial, false);
+});
+
+test('按需加载得到的 AI 摘要会沿用，避免重复请求', async () => {
+  const fx = createFixture();
+  await fx.refresh();
+  assert.equal(fx.states.get(CODE).row.aiSummary, null);
+
+  // 模拟用户点开“AI 秒懂”后接口命中并写回快照
+  const summary = { reportDate: null, text: '按需加载的解读' };
+  fx.states.get(CODE).row.aiSummary = summary;
+
+  const second = await fx.refresh();
+  assert.deepEqual(second.row.aiSummary, summary);
+  assert.equal(
+    fx.calls.filter((call) => call.name === 'fundInterpretationV2').length,
+    0,
+    '再次刷新不应重复请求兜底接口',
+  );
 });
 
 test('首次加载就部分失败时不保存残缺快照，也不会标记为完整刷新', async () => {

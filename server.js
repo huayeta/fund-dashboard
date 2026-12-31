@@ -565,36 +565,9 @@ async function fetchFundRow(code, mode = 'auto', expectedNavDate = null, depende
       }
     }
   }
-  if (!row.aiSummary) {
-    const fallbackSummary = previous?.row?.aiSummary || null;
-    try {
-      const interpretation = await getUpstream(
-        'fundInterpretationV2',
-        { fundCode: code },
-        {
-          force: forceAll || needsFullRefresh,
-          ttl: AI_TTL_MS,
-        },
-      );
-      if (!interpretation || typeof interpretation !== 'object' || interpretation.success === false) {
-        throw new Error('返回内容无效');
-      }
-      const extracted = extractFundInterpretation(interpretation);
-      if (extracted === null && fallbackSummary) {
-        row.aiSummary = fallbackSummary;
-        staleSources.push('aiSummary');
-        warnings.push('AI 基金解读未更新，沿用上次成功数据');
-      } else {
-        row.aiSummary = extracted;
-      }
-    } catch {
-      // AI 解读是可选补充数据；失败时保留旧值，不影响核心数据判定。
-      if (fallbackSummary) {
-        row.aiSummary = fallbackSummary;
-        staleSources.push('aiSummary');
-        warnings.push('AI 基金解读未更新，沿用上次成功数据');
-      }
-    }
+  if (!row.aiSummary && previous?.row?.aiSummary) {
+    // AI 兜底摘要改为按需加载（点击“AI 秒懂”时才请求），这里只沿用已获取过的结果。
+    row.aiSummary = previous.row.aiSummary;
   }
   row.warnings = warnings;
   row.staleSources = staleSources;
@@ -1155,6 +1128,38 @@ async function handleValuation(req, res, url) {
 const GROWTH_DEFAULT_PAGE_SIZE = 30;
 const GROWTH_MAX_PAGE_SIZE = 100;
 
+/**
+ * 按需返回 AI 秒懂兜底摘要：仅当用户点开“AI 秒懂”时才请求上游，
+ * 避免全量加载时为每只没有持仓 AI 摘要的基金多发一次请求。
+ */
+async function handleFundAi(req, res, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+
+  let interpretation;
+  try {
+    interpretation = await fetchUpstream(
+      'fundInterpretationV2',
+      { fundCode: code },
+      { ttl: AI_TTL_MS },
+    );
+  } catch (err) {
+    const message = err?.message || '未知错误';
+    throw new HttpError(
+      502,
+      message.startsWith('AI基金解读') ? message : `AI 基金解读获取失败：${message}`,
+    );
+  }
+  if (!interpretation || typeof interpretation !== 'object' || interpretation.success === false) {
+    throw new HttpError(502, 'AI 基金解读返回内容无效');
+  }
+
+  const aiSummary = extractFundInterpretation(interpretation);
+  // 命中后写回快照，后续 /api/funds 与再次点击都不再重复请求。
+  const previous = fundStates.get(code);
+  if (previous?.row && aiSummary) previous.row.aiSummary = aiSummary;
+  sendJson(res, 200, { code, aiSummary });
+}
+
 async function handleFundGrowthHistory(req, res, url, code) {
   if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
   const rawPage = url.searchParams.get('page');
@@ -1372,6 +1377,12 @@ async function handleApi(req, res, url, pathname) {
   if (growthMatch) {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
     return handleFundGrowthHistory(req, res, url, growthMatch[1]);
+  }
+
+  const aiMatch = /^\/api\/funds\/([^/]+)\/ai$/.exec(pathname);
+  if (aiMatch) {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleFundAi(req, res, aiMatch[1]);
   }
 
   if (pathname === '/api/search') {

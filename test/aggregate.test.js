@@ -25,6 +25,7 @@ const {
   extractPrimaryTheme,
   extractAiSummary,
   extractFundInterpretation,
+  extractFundSize,
   buildRow,
 } = require('../lib/aggregate');
 
@@ -707,6 +708,45 @@ test('extractFundInterpretation 提取 AI 基金解读 summary', () => {
     null,
   );
   assert.equal(extractFundInterpretation({}), null);
+});
+
+test('extractFundSize 读取资产净值（元）并保留报告期', () => {
+  assert.deepEqual(
+    extractFundSize({ ENDNAV: '2918669087.76', FEGMRQ: '2026-09-30' }),
+    { value: 2918669087.76, reportDate: '2026-09-30' },
+  );
+  // 数值型也能解析；缺少报告期时只保留数值。
+  assert.deepEqual(extractFundSize({ ENDNAV: 8364334.81 }), {
+    value: 8364334.81,
+    reportDate: null,
+  });
+  // 缺失、占位符与零/负值都不展示规模。
+  assert.equal(extractFundSize(null), null);
+  assert.equal(extractFundSize({}), null);
+  assert.equal(extractFundSize({ ENDNAV: '--' }), null);
+  assert.equal(extractFundSize({ ENDNAV: 0 }), null);
+  assert.equal(extractFundSize({ ENDNAV: -100 }), null);
+});
+
+test('buildRow 将基金规模写入 fundSize', () => {
+  const row = buildRow('003983', {
+    overview: {
+      data: {
+        baseInfo: [
+          {
+            FCODE: '003983',
+            SHORTNAME: '鹏华丰惠债券',
+            FTYPE: '债券型-长债',
+            JJGS: '鹏华基金',
+            ENDNAV: 8364334.81,
+            FEGMRQ: '2026-09-30',
+          },
+        ],
+        FundPeriodIncrease: [],
+      },
+    },
+  });
+  assert.deepEqual(row.fundSize, { value: 8364334.81, reportDate: '2026-09-30' });
 });
 
 test('buildRow 写入相关主题与 AI 秒懂摘要字段', () => {
