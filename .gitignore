@@ -10,3 +10,4 @@ data/*.corrupt-*
 data/.*.tmp
 *.log
 .DS_Store
+a.html
