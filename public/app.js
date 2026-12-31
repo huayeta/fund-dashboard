@@ -89,12 +89,15 @@
     growthTabs: document.getElementById('growthTabs'),
     growthTabDaily: document.getElementById('growthTabDaily'),
     growthTabMonthly: document.getElementById('growthTabMonthly'),
+    growthTabPeriod: document.getElementById('growthTabPeriod'),
     growthDialogClose: document.getElementById('growthDialogClose'),
     growthTableSection: document.getElementById('growthTableSection'),
     growthMonthlySection: document.getElementById('growthMonthlySection'),
+    growthPeriodSection: document.getElementById('growthPeriodSection'),
     growthTableTitle: document.getElementById('growthTableTitle'),
     growthTableBody: document.getElementById('growthTableBody'),
     growthMonthlyBody: document.getElementById('growthMonthlyBody'),
+    growthPeriodBody: document.getElementById('growthPeriodBody'),
     growthCount: document.getElementById('growthCount'),
     growthLoadMore: document.getElementById('growthLoadMore'),
     growthLoadMessage: document.getElementById('growthLoadMessage'),
@@ -218,6 +221,18 @@
     stock: '股基',
     bond: '债基',
   });
+  const OFFICIAL_PERIODS = Object.freeze([
+    { title: 'Z', label: '近1周' },
+    { title: 'Y', label: '近1月' },
+    { title: '3Y', label: '近3月' },
+    { title: '6Y', label: '近6月' },
+    { title: '1N', label: '近1年' },
+    { title: '2N', label: '近2年' },
+    { title: '3N', label: '近3年' },
+    { title: '5N', label: '近5年' },
+    { title: 'JN', label: '今年来' },
+    { title: 'LN', label: '成立来' },
+  ]);
   const purchaseCalc =
     typeof FundPurchaseCalc === 'object' && FundPurchaseCalc ? FundPurchaseCalc : null;
   const MARK_DEFS = Object.freeze([
@@ -2659,21 +2674,118 @@
     );
   }
 
+  function renderPeriodComparison(row) {
+    const comparison =
+      row.periodComparison && typeof row.periodComparison === 'object'
+        ? row.periodComparison
+        : {};
+    const entries = OFFICIAL_PERIODS.map(({ title, label }) => ({
+      label,
+      data: comparison[title] || null,
+    })).filter(
+      ({ data }) => data && Object.values(data).some((value) => isNum(value)),
+    );
+
+    if (!entries.length) {
+      const tr = el('tr');
+      const td = el('td', 'period-empty', '暂无官方阶段对比数据');
+      td.colSpan = 6;
+      tr.append(td);
+      els.growthPeriodBody.replaceChildren(tr);
+      return;
+    }
+
+    const rows = entries.map(({ label, data }) => {
+      const tr = el('tr');
+      const periodTh = el('th', 'growth-date', label);
+      periodTh.scope = 'row';
+      tr.append(periodTh);
+
+      for (const [index, key] of ['growth', 'avg', 'hs300', 'benchmark'].entries()) {
+        const value = data[key];
+        const td = el('td', 'growth-pct');
+        td.append(
+          el(
+            'span',
+            `pct${index === 0 ? ' period-own' : ''} ${trend(value)}`,
+            formatPercent(value),
+          ),
+        );
+        tr.append(td);
+      }
+
+      const rankTd = el('td', 'growth-pct period-rank');
+      if (isNum(data.rank)) {
+        rankTd.textContent = isNum(data.total)
+          ? `${formatPlain(data.rank, 0)}/${formatPlain(data.total, 0)}`
+          : formatPlain(data.rank, 0);
+        rankTd.title = isNum(data.total)
+          ? `同类排名第 ${formatPlain(data.rank, 0)} 名，共 ${formatPlain(data.total, 0)} 只基金`
+          : `同类排名第 ${formatPlain(data.rank, 0)} 名`;
+      } else {
+        rankTd.append(el('span', 'na', '—'));
+      }
+      tr.append(rankTd);
+      return tr;
+    });
+    els.growthPeriodBody.replaceChildren(...rows);
+  }
+
+  function growthTabKey(button) {
+    if (button === els.growthTabMonthly) return 'monthly';
+    if (button === els.growthTabPeriod) return 'period';
+    return 'daily';
+  }
+
+  function updateGrowthDialogNote(tab) {
+    const row = state.rows.find((item) => item.code === state.growth.code);
+    if (!row) {
+      els.growthDialogNote.textContent = '';
+      return;
+    }
+    if (tab === 'period') {
+      els.growthDialogNote.textContent =
+        '阶段对比来自天天基金官方区间数据：同类排名为全市场同类排名，“7/1117”表示同类 1117 只基金中排第 7；同类平均、沪深300 和业绩基准均为同区间涨跌幅（%），缺失显示“—”。非货币基金主表的“近1月”按最近 20 个交易日复利计算，与本页官方“近1月”口径不同。';
+      return;
+    }
+    if (row.isMoneyFund) {
+      els.growthDialogNote.textContent =
+        '货币基金通常以万份收益和七日年化收益率展示，不适用普通基金的日涨跌幅口径；月涨幅仍按历史净值数据展示。';
+      return;
+    }
+    if (growthSeriesNewestFirst(row.dailyGrowth).length) {
+      els.growthDialogNote.textContent =
+        '日涨幅表逐日列出历史净值涨跌幅，点击“加载更多”可拉取更早交易日；月涨幅表按自然月将日涨跌幅复利，展示最近 12 个月。历史业绩不代表未来表现。';
+    } else {
+      els.growthDialogNote.textContent =
+        '没有可用的历史净值日涨跌幅数据；月涨幅表按已有历史净值展示。';
+    }
+  }
+
   function setGrowthTab(tab, { focus = false } = {}) {
-    const target = tab === 'daily' && !els.growthTabDaily.disabled ? 'daily' : 'monthly';
-    const dailyActive = target === 'daily';
-    for (const [button, active] of [
-      [els.growthTabDaily, dailyActive],
-      [els.growthTabMonthly, !dailyActive],
-    ]) {
+    const target =
+      tab === 'daily' && !els.growthTabDaily.disabled
+        ? 'daily'
+        : tab === 'period'
+          ? 'period'
+          : 'monthly';
+    const tabByKey = {
+      daily: els.growthTabDaily,
+      monthly: els.growthTabMonthly,
+      period: els.growthTabPeriod,
+    };
+    for (const [key, button] of Object.entries(tabByKey)) {
+      const active = key === target;
       button.setAttribute('aria-selected', String(active));
       button.setAttribute('tabindex', active ? '0' : '-1');
       button.classList.toggle('is-active', active);
     }
-    els.growthTableSection.hidden = !dailyActive;
-    els.growthMonthlySection.hidden = dailyActive;
+    els.growthTableSection.hidden = target !== 'daily';
+    els.growthMonthlySection.hidden = target !== 'monthly';
+    els.growthPeriodSection.hidden = target !== 'period';
+    updateGrowthDialogNote(target);
     if (focus) {
-      (dailyActive ? els.growthTabDaily : els.growthTabMonthly).focus();
+      tabByKey[target].focus();
     }
   }
 
@@ -4790,13 +4902,13 @@
       .join(' · ');
     renderGrowthSummary(row);
     renderMonthlyGrowthTable(row);
+    renderPeriodComparison(row);
     hideGrowthLoadMessage();
     els.growthTabDaily.disabled = Boolean(row.isMoneyFund);
     els.growthTabMonthly.disabled = false;
+    els.growthTabPeriod.disabled = false;
 
     if (row.isMoneyFund) {
-      els.growthDialogNote.textContent =
-        '货币基金通常以万份收益和七日年化收益率展示，不适用普通基金的日涨跌幅口径；月涨幅仍按历史净值数据展示。';
       els.growthTableBody.replaceChildren();
       els.growthTableTitle.textContent = '每日涨跌幅';
       els.growthCount.textContent = '货币基金不适用日涨跌幅口径';
@@ -4805,15 +4917,11 @@
       els.growthTableTitle.textContent = '每日涨跌幅';
       if (rows.length) {
         renderGrowthTable();
-        els.growthDialogNote.textContent =
-          '日涨幅表逐日列出历史净值涨跌幅，点击“加载更多”可拉取更早交易日；月涨幅表按自然月将日涨跌幅复利，展示最近 12 个月。历史业绩不代表未来表现。';
       } else {
         els.growthTableBody.replaceChildren();
         els.growthTableTitle.textContent = '每日涨跌幅';
         els.growthCount.textContent = '暂无历史日涨跌幅数据';
         els.growthLoadMore.hidden = true;
-        els.growthDialogNote.textContent =
-          '没有可用的历史净值日涨跌幅数据；月涨幅表按已有历史净值展示。';
       }
     }
 
@@ -5669,11 +5777,11 @@
   els.growthTabs.addEventListener('click', (event) => {
     const tab = event.target.closest('button[role="tab"]');
     if (!tab || tab.disabled) return;
-    setGrowthTab(tab === els.growthTabMonthly ? 'monthly' : 'daily');
+    setGrowthTab(growthTabKey(tab));
   });
   els.growthTabs.addEventListener('keydown', (event) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    const tabs = [els.growthTabDaily, els.growthTabMonthly].filter(
+    const tabs = [els.growthTabDaily, els.growthTabMonthly, els.growthTabPeriod].filter(
       (tab) => !tab.disabled,
     );
     if (!tabs.length) return;
@@ -5684,9 +5792,7 @@
     else if (event.key === 'End') nextIndex = tabs.length - 1;
     else if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
     else nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
-    setGrowthTab(tabs[nextIndex] === els.growthTabMonthly ? 'monthly' : 'daily', {
-      focus: true,
-    });
+    setGrowthTab(growthTabKey(tabs[nextIndex]), { focus: true });
   });
   els.growthLoadMore.addEventListener('click', loadMoreGrowth);
 

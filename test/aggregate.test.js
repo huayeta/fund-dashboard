@@ -794,7 +794,16 @@ function sampleOverview() {
       ],
       FundPeriodIncrease: [
         { title: 'Y', syl: '13.03', rank: '123' },
-        { title: '3Y', syl: '-22.19', rank: '456' },
+        {
+          title: '3Y',
+          syl: '-22.19',
+          rank: '456',
+          sc: '1117',
+          avg: '-14.40',
+          hs300: '-8.53',
+          benchmark: '8.5',
+          index: null,
+        },
         { title: '6Y', syl: '--', rank: '--' },
         { title: '1N', syl: '62.45', rank: '789' },
         { title: '2N', syl: '999.00', rank: '1' },
@@ -884,6 +893,18 @@ test('buildRow 组装表格一行，映射官方区间并计算近 3 天/1 周/2
   assert.equal(row.growth.m6, null, '官方 -- 且历史不足 6 个月时不输出伪数据');
   assert.equal(row.growth.y1, 62.45);
   assert.equal(row.growthRank.y1, 789);
+  assert.deepEqual(row.periodComparison['3Y'], {
+    growth: -22.19,
+    rank: 456,
+    total: 1117,
+    avg: -14.4,
+    hs300: -8.53,
+    benchmark: 8.5,
+    index: null,
+  });
+  assert.equal(row.periodComparison['6Y'], undefined, '所有字段均缺失的条目不会输出空对象');
+  assert.equal(row.periodComparison['Y'].growth, 13.03, '未提供的对比字段统一为 null');
+  assert.equal(row.periodComparison['Y'].avg, null);
 
   assert.deepEqual(row.allocation, {
     date: '2024-09-30',

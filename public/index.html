@@ -621,6 +621,19 @@
             <strong>排名</strong>：每个涨幅数值后紧跟“名次/总数”，例如 +0.63% 后紧跟“1/8”表示该基金在当前自选列表的股基分类中排名第 1、股基共 8 只。排名在股基 / 债基 / QDII 各自分类内比较，按涨幅从高到低排序；数值相同并列，后续名次跳号；缺失值不参与比较且不显示名次。该排名随自选基金增删动态重算，不是全市场排名，也不随搜索或分类筛选变化。
           </li>
           <li>
+            <strong>阶段对比</strong>：涨幅详情弹窗的“阶段对比”页签使用天天基金
+            <code>jjxqy1_2</code> 的 <code>data.FundPeriodIncrease</code>
+            官方区间数据，展示近1周至成立来共 10 个标准周期的本基金、同类平均、沪深300、业绩基准（单位均为
+            %）与全市场同类排名（名次/总数）。上游 <code>title</code> 对应：<code>Z</code>
+            近1周、<code>Y</code> 近1月、<code>3Y</code> 近3月、<code>6Y</code>
+            近6月、<code>1N</code> 近1年、<code>2N</code> 近2年、<code>3N</code>
+            近3年、<code>5N</code> 近5年、<code>JN</code> 今年来、<code>LN</code>
+            成立来；同类排名来自 <code>rank</code> / <code>sc</code>，同类平均来自
+            <code>avg</code>，沪深300 来自 <code>hs300</code>，业绩基准来自
+            <code>benchmark</code>。主表非货币基金“近1月”按 20 个交易日复利，与此处官方
+            <code>Y</code> 口径不同；货币基金额外的短周期不展示。缺失字段显示“—”。
+          </li>
+          <li>
             <strong>新浪估值</strong>：估值涨跌取自新浪财经基金估值接口的 <code>changePct</code>（百分数，红涨绿跌），下方显示估值时间（日期月-日 + <code>time</code> 的时:分，不显示秒）。没有估值数据的基金显示“暂无估值”。点击估值可打开弹窗查看该基金的新浪估值分时走势图，图片地址为 <code>https://image.sinajs.cn/newchart/v5/fundpre/min_s/{基金代码}.gif</code>，按基金代码替换。
           </li>
           <li>
@@ -732,6 +745,17 @@
           >
             月涨幅
           </button>
+          <button
+            type="button"
+            class="growth-tab"
+            id="growthTabPeriod"
+            role="tab"
+            aria-selected="false"
+            aria-controls="growthPeriodSection"
+            tabindex="-1"
+          >
+            阶段对比
+          </button>
         </div>
 
         <section
@@ -787,6 +811,43 @@
                 </tr>
               </thead>
               <tbody id="growthMonthlyBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section
+          class="growth-table-section"
+          id="growthPeriodSection"
+          role="tabpanel"
+          aria-labelledby="growthTabPeriod"
+          tabindex="0"
+          hidden
+        >
+          <div class="growth-table-head">
+            <h2 id="growthPeriodTitle">阶段涨幅对比</h2>
+            <p class="growth-table-hint">天天基金官方区间口径</p>
+          </div>
+          <div
+            class="growth-table-wrap period-table-wrap"
+            role="region"
+            aria-labelledby="growthPeriodCaption"
+            tabindex="0"
+          >
+            <table class="growth-table period-compare-table">
+              <caption class="visually-hidden" id="growthPeriodCaption">
+                阶段涨幅对比：本基金、同类平均、沪深300、业绩比较基准与同类排名
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">区间</th>
+                  <th scope="col" class="growth-pct-col">本基金</th>
+                  <th scope="col" class="growth-pct-col">同类平均</th>
+                  <th scope="col" class="growth-pct-col">沪深300</th>
+                  <th scope="col" class="growth-pct-col">业绩基准</th>
+                  <th scope="col" class="growth-rank-col">同类排名</th>
+                </tr>
+              </thead>
+              <tbody id="growthPeriodBody"></tbody>
             </table>
           </div>
         </section>
