@@ -58,7 +58,7 @@
             type="button"
             class="btn btn-primary"
             id="checkBtn"
-            title="立即检查净值日期是否更新；有更新时同步刷新概况和持仓"
+            title="立即检查自选基金的净值日期是否更新；有更新时同步刷新概况和持仓"
           >
             <span>检查更新</span>
           </button>
@@ -66,7 +66,7 @@
             type="button"
             class="btn btn-ghost"
             id="refreshBtn"
-            title="绕过缓存，重新请求全部上游数据"
+            title="绕过缓存，重新请求自选基金的全部上游数据"
           >
             <svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
@@ -715,7 +715,7 @@
                 <div class="rank-head-copy">
                   <p class="rank-kicker">全市场基金 · 公开数据</p>
                   <h2 id="rankTitle">基金排行</h2>
-                  <p class="sub" id="rankSummary">首次打开排行时加载全市场基金数据。</p>
+                  <p class="sub" id="rankSummary">首次打开排行时默认加载债券型-长债数据。</p>
                 </div>
                 <div class="rank-head-actions">
                   <button
@@ -765,11 +765,11 @@
                     role="group"
                     aria-labelledby="rankCategoryLabel"
                   >
-                    <button type="button" class="rank-chip" data-rank-category="all" aria-pressed="true">全部</button>
+                    <button type="button" class="rank-chip" data-rank-category="all" aria-pressed="false">全部</button>
                     <button type="button" class="rank-chip" data-rank-category="stock" aria-pressed="false">股票</button>
                     <button type="button" class="rank-chip" data-rank-category="mixed" aria-pressed="false">混合</button>
                     <button type="button" class="rank-chip" data-rank-category="index" aria-pressed="false">指数</button>
-                    <button type="button" class="rank-chip" data-rank-category="bond" aria-pressed="false">债券</button>
+                    <button type="button" class="rank-chip" data-rank-category="bond" aria-pressed="true">债券</button>
                     <button type="button" class="rank-chip" data-rank-category="money" aria-pressed="false">货币</button>
                     <button type="button" class="rank-chip" data-rank-category="qdii" aria-pressed="false">QDII</button>
                     <button type="button" class="rank-chip" data-rank-category="fof" aria-pressed="false">FOF</button>
@@ -909,14 +909,13 @@
 
         <div class="growth-summary" id="growthDialogSummary"></div>
 
-        <div class="growth-tabs" id="growthTabs" role="tablist" aria-label="涨幅周期">
+        <div class="growth-tabs" id="growthTabs" role="tablist" aria-label="涨幅、持仓与交易">
           <button
             type="button"
             class="growth-tab"
             id="growthTabDaily"
             role="tab"
             aria-selected="true"
-            aria-controls="growthTableSection"
             tabindex="0"
           >
             日涨幅
@@ -927,7 +926,6 @@
             id="growthTabMonthly"
             role="tab"
             aria-selected="false"
-            aria-controls="growthMonthlySection"
             tabindex="-1"
           >
             月涨幅
@@ -938,10 +936,29 @@
             id="growthTabPeriod"
             role="tab"
             aria-selected="false"
-            aria-controls="growthPeriodSection"
             tabindex="-1"
           >
             阶段对比
+          </button>
+          <button
+            type="button"
+            class="growth-tab"
+            id="growthTabHoldings"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            持仓信息
+          </button>
+          <button
+            type="button"
+            class="growth-tab"
+            id="growthTabTrade"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            交易信息
           </button>
         </div>
 
@@ -1037,6 +1054,29 @@
               <tbody id="growthPeriodBody"></tbody>
             </table>
           </div>
+        </section>
+
+        <section
+          class="growth-table-section"
+          id="growthHoldingsSection"
+          role="tabpanel"
+          aria-labelledby="growthTabHoldings"
+          tabindex="0"
+          hidden
+        >
+          <div class="growth-holding-grid" id="growthHoldingsContent"></div>
+        </section>
+
+        <section
+          class="growth-table-section"
+          id="growthTradeSection"
+          role="tabpanel"
+          aria-labelledby="growthTabTrade"
+          tabindex="0"
+          hidden
+        >
+          <h2 class="visually-hidden">基金交易信息</h2>
+          <div id="growthTradeContent"></div>
         </section>
 
         <p class="growth-dialog-note" id="growthDialogNote"></p>

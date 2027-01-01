@@ -4324,6 +4324,24 @@ tbody td.col-owned {
   background: var(--surface-2);
 }
 
+.growth-detail-status {
+  flex: 1 1 220px;
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.growth-detail-status.is-error {
+  color: var(--danger);
+}
+
+.growth-detail-retry {
+  flex: none;
+}
+
 .growth-latest {
   display: flex;
   flex-direction: column;
@@ -4386,14 +4404,19 @@ tbody td.col-owned {
 .growth-tabs {
   display: inline-flex;
   gap: 2px;
+  max-inline-size: 100%;
   margin-block: 12px 14px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface-2);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
 }
 
 .growth-tab {
+  flex: none;
   min-block-size: 32px;
   padding: 3px 14px;
   border: 0;
@@ -4402,6 +4425,7 @@ tbody td.col-owned {
   color: var(--muted);
   font: inherit;
   font-size: 0.8rem;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -4638,6 +4662,66 @@ tbody td.col-owned {
   color: var(--muted);
   font-size: 0.74rem;
   line-height: 1.6;
+}
+
+.growth-holding-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.growth-holding-card {
+  min-inline-size: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.growth-holding-card--duration {
+  grid-column: 1 / -1;
+}
+
+.growth-holding-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-block-end: 10px;
+}
+
+.growth-holding-card-head h2 {
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.growth-holding-card-meta {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.growth-holding-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.growth-holding-duration.duration-cards {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  margin-block-start: 0;
+}
+
+@media (max-width: 640px) {
+  .growth-holding-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .growth-holding-card--duration {
+    grid-column: auto;
+  }
 }
 
 .trade-rules {

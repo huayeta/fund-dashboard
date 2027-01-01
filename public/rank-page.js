@@ -159,8 +159,9 @@
     error: null,
     query: {
       view: 'sy',
-      category: 'all',
-      subtype: null,
+      // 排行页默认展示债券型-长债；用户仍可切换到其他类型或细分类型。
+      category: 'bond',
+      subtype: '003001',
       otherTypes: [],
       hkTypes: [],
       period: '1y',
@@ -696,8 +697,12 @@
 
       const fund = make('div', 'rank-fund');
       const info = make('div', 'rank-fund-info');
-      const nameNode = make('span', 'rank-fund-name', name);
-      nameNode.title = name;
+      const nameNode = make('button', 'rank-fund-name fund-name-btn', name);
+      nameNode.type = 'button';
+      nameNode.dataset.rankGrowthCode = code;
+      nameNode.setAttribute('aria-haspopup', 'dialog');
+      nameNode.setAttribute('aria-controls', 'growthDialog');
+      nameNode.title = `${name} · 点击查看涨幅详情`;
       const meta = make('div', 'rank-fund-meta');
       const codeNode = make('span', 'rank-fund-code', code);
       const typeNode = make('span', 'rank-fund-type', type);
@@ -1494,6 +1499,25 @@
   });
 
   els.rankBody.addEventListener('click', (event) => {
+    const growthButton = event.target.closest?.('button[data-rank-growth-code]');
+    if (growthButton && els.rankBody.contains(growthButton)) {
+      const code = growthButton.dataset.rankGrowthCode || '';
+      const item = (state.data?.items || []).find(
+        (entry) => String(entry?.code || '') === code,
+      );
+      const text = (value) => (typeof value === 'string' ? value.trim() : '');
+      window.dispatchEvent(
+        new CustomEvent('fund-dashboard:open-fund-growth', {
+          detail: {
+            code,
+            name: text(item?.name) || text(growthButton.textContent),
+            type: text(item?.type),
+            company: text(item?.company),
+          },
+        }),
+      );
+      return;
+    }
     const button = event.target.closest?.('button[data-rank-watch-code]');
     if (!button || !els.rankBody.contains(button) || button.disabled) return;
     void addRankFund(button.dataset.rankWatchCode, button.dataset.rankWatchName || '');

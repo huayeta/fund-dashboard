@@ -41,10 +41,14 @@
       loading: false,
       rows: [],
     },
+    // 从排行页按需加载的基金行，仅用于涨幅详情弹窗，不属于自选列表。
+    growthDetailRows: new Map(),
   };
 
   // 排行页新增或移除了自选基金后，等当前自选请求结束再静默同步一次列表。
   let pendingExternalWatchlistReload = false;
+  // 同一只基金在涨幅详情尚未返回时重复点击，共享同一个请求。
+  const growthDetailRequests = new Map();
 
   const els = {
     status: document.querySelector('.status'),
@@ -93,10 +97,16 @@
     growthTabDaily: document.getElementById('growthTabDaily'),
     growthTabMonthly: document.getElementById('growthTabMonthly'),
     growthTabPeriod: document.getElementById('growthTabPeriod'),
+    growthTabHoldings: document.getElementById('growthTabHoldings'),
+    growthTabTrade: document.getElementById('growthTabTrade'),
     growthDialogClose: document.getElementById('growthDialogClose'),
     growthTableSection: document.getElementById('growthTableSection'),
     growthMonthlySection: document.getElementById('growthMonthlySection'),
     growthPeriodSection: document.getElementById('growthPeriodSection'),
+    growthHoldingsSection: document.getElementById('growthHoldingsSection'),
+    growthHoldingsContent: document.getElementById('growthHoldingsContent'),
+    growthTradeSection: document.getElementById('growthTradeSection'),
+    growthTradeContent: document.getElementById('growthTradeContent'),
     growthTableTitle: document.getElementById('growthTableTitle'),
     growthTableBody: document.getElementById('growthTableBody'),
     growthMonthlyBody: document.getElementById('growthMonthlyBody'),
@@ -1046,12 +1056,9 @@
     return td;
   }
 
-  function makeAllocationCell(allocation) {
-    const td = el('td', 'col-alloc');
-    td.dataset.label = '资产配置';
+  function makeAllocationBar(allocation) {
     if (!allocation) {
-      td.append(el('span', 'na', '暂无数据'));
-      return td;
+      return null;
     }
 
     const wrap = el('div', 'alloc-wrap');
@@ -1064,8 +1071,7 @@
     ].filter(([key]) => isNum(allocation[key]) && allocation[key] > 0);
 
     if (!entries.length) {
-      td.append(el('span', 'na', '暂无数据'));
-      return td;
+      return null;
     }
 
     const total = entries.reduce((sum, [key]) => sum + allocation[key], 0);
@@ -1097,7 +1103,13 @@
     }
     wrap.append(legend);
 
-    td.append(wrap);
+    return wrap;
+  }
+
+  function makeAllocationCell(allocation) {
+    const td = el('td', 'col-alloc');
+    td.dataset.label = '资产配置';
+    td.append(makeAllocationBar(allocation) || el('span', 'na', '暂无数据'));
     return td;
   }
 
@@ -1181,10 +1193,8 @@
     return td;
   }
 
-  function makeBondAllocationCell(bond, row) {
-    const td = el('td', 'col-bond');
-    td.dataset.label = '券种分类';
-    const items = bond
+  function getBondAllocationItems(bond) {
+    return bond
       ? [
           ['interestRate', '利率债'],
           ['credit', '信用债'],
@@ -1192,6 +1202,26 @@
           ['other', '其他'],
         ].filter(([key]) => isNum(bond[key]) && bond[key] > 0)
       : [];
+  }
+
+  function makeBondAllocationList(bond, items = getBondAllocationItems(bond)) {
+    if (!items.length) return null;
+    const list = el('div', 'kv-list');
+    for (const [key, label] of items) {
+      const item = el('div', 'kv-row');
+      item.append(
+        el('span', 'kv-key', label),
+        el('span', 'kv-val', formatUnsignedPercent(bond[key])),
+      );
+      list.append(item);
+    }
+    return list;
+  }
+
+  function makeBondAllocationCell(bond, row) {
+    const td = el('td', 'col-bond');
+    td.dataset.label = '券种分类';
+    const items = getBondAllocationItems(bond);
     const button = el('button', 'bond-summary');
     button.type = 'button';
     button.dataset.holdingsCode = row.code;
@@ -1207,16 +1237,7 @@
     );
 
     if (items.length) {
-      const list = el('div', 'kv-list');
-      for (const [key, label] of items) {
-        const item = el('div', 'kv-row');
-        item.append(
-          el('span', 'kv-key', label),
-          el('span', 'kv-val', formatUnsignedPercent(bond[key])),
-        );
-        list.append(item);
-      }
-      button.append(list);
+      button.append(makeBondAllocationList(bond, items));
     } else {
       button.append(el('span', 'na', '暂无数据'));
     }
@@ -2734,16 +2755,131 @@
     els.growthPeriodBody.replaceChildren(...rows);
   }
 
+  function makeGrowthHoldingCard(title, titleId, metaText) {
+    const card = el('section', 'growth-holding-card');
+    card.setAttribute('aria-labelledby', titleId);
+    const head = el('div', 'growth-holding-card-head');
+    const heading = el('h2', null, title);
+    heading.id = titleId;
+    head.append(heading);
+    if (metaText) {
+      head.append(el('span', 'growth-holding-card-meta', metaText));
+    }
+    card.append(head);
+    return card;
+  }
+
+  function renderGrowthHoldingInfo(row) {
+    els.growthHoldingsContent.replaceChildren();
+
+    const allocation = row.allocation;
+    const allocationCard = makeGrowthHoldingCard(
+      '资产配置',
+      'growthHoldingAllocationTitle',
+      allocation?.date ? `报告期 ${allocation.date}` : '',
+    );
+    allocationCard.append(
+      makeAllocationBar(allocation) || el('p', 'growth-holding-empty', '暂无资产配置数据。'),
+    );
+
+    const bond = row.bondAllocation;
+    const bondCard = makeGrowthHoldingCard(
+      '券种分类',
+      'growthHoldingBondTitle',
+      bond?.date ? `报告期 ${bond.date}` : '',
+    );
+    bondCard.append(
+      makeBondAllocationList(bond) || el('p', 'growth-holding-empty', '暂无券种分类数据。'),
+    );
+
+    const durationCard = makeGrowthHoldingCard(
+      '久期',
+      'growthHoldingDurationTitle',
+      '',
+    );
+    durationCard.classList.add('growth-holding-card--duration');
+    if (row.category !== 'bond') {
+      durationCard.append(el('p', 'growth-holding-empty', '非债券类基金暂无久期数据。'));
+    } else {
+      const duration = row.bondDuration;
+      const cards = el('div', 'duration-cards growth-holding-duration');
+      if (duration?.real && isNum(duration.real.value)) {
+        cards.append(
+          makeDurationCard(
+            {
+              label: '真实久期',
+              value: duration.real.value,
+              date: duration.real.date,
+              extraText:
+                isNum(duration.real.rank) && isNum(duration.real.total)
+                  ? `同类排名 ${formatPlain(duration.real.rank, 0)}/${formatPlain(
+                      duration.real.total,
+                      0,
+                    )}`
+                  : '',
+            },
+            'h3',
+          ),
+        );
+      }
+      if (duration?.estimated && isNum(duration.estimated.value)) {
+        cards.append(
+          makeDurationCard(
+            {
+              label: '测算久期',
+              value: duration.estimated.value,
+              date: duration.estimated.date,
+              extraText: duration.estimated.percentile
+                ? `同类百分位 ${duration.estimated.percentile}`
+                : '',
+            },
+            'h3',
+          ),
+        );
+      }
+      durationCard.append(
+        cards.children.length
+          ? cards
+          : el('p', 'growth-holding-empty', '暂无久期数据。'),
+      );
+    }
+
+    els.growthHoldingsContent.append(allocationCard, bondCard, durationCard);
+  }
+
+  function renderGrowthTradeInfo(row) {
+    els.growthTradeContent.replaceChildren();
+    if (!row.trade) {
+      els.growthTradeContent.append(
+        el('p', 'trade-empty', '暂无该基金的交易规则数据。'),
+      );
+      return;
+    }
+    els.growthTradeContent.append(makeTradeDialogGrid(row.trade));
+  }
+
   function growthTabKey(button) {
     if (button === els.growthTabMonthly) return 'monthly';
     if (button === els.growthTabPeriod) return 'period';
+    if (button === els.growthTabHoldings) return 'holdings';
+    if (button === els.growthTabTrade) return 'trade';
     return 'daily';
   }
 
   function updateGrowthDialogNote(tab) {
-    const row = state.rows.find((item) => item.code === state.growth.code);
+    const row = findGrowthRow(state.growth.code);
     if (!row) {
       els.growthDialogNote.textContent = '';
+      return;
+    }
+    if (tab === 'holdings') {
+      els.growthDialogNote.textContent =
+        '资产配置与券种分类取自基金最近一期定期报告，仅反映报告期末的资产结构；久期仅对债券类基金（含部分货币基金）展示，真实久期来自基金半年报或年报，测算久期通过净值走势拟合。数据可能滞后，请以基金定期报告为准。';
+      return;
+    }
+    if (tab === 'trade') {
+      els.growthDialogNote.textContent =
+        '费率与限购数据来自天天基金公开接口，申购费为销售平台折扣后的费率，限购金额通常按单个销售账户单日累计计算；数据可能滞后，具体以基金合同、招募说明书和销售平台页面为准。';
       return;
     }
     if (tab === 'period') {
@@ -2767,15 +2903,19 @@
 
   function setGrowthTab(tab, { focus = false } = {}) {
     const target =
-      tab === 'daily' && !els.growthTabDaily.disabled
-        ? 'daily'
-        : tab === 'period'
-          ? 'period'
+      tab === 'daily'
+        ? els.growthTabDaily.disabled
+          ? 'monthly'
+          : 'daily'
+        : ['monthly', 'period', 'holdings', 'trade'].includes(tab)
+          ? tab
           : 'monthly';
     const tabByKey = {
       daily: els.growthTabDaily,
       monthly: els.growthTabMonthly,
       period: els.growthTabPeriod,
+      holdings: els.growthTabHoldings,
+      trade: els.growthTabTrade,
     };
     for (const [key, button] of Object.entries(tabByKey)) {
       const active = key === target;
@@ -2786,9 +2926,18 @@
     els.growthTableSection.hidden = target !== 'daily';
     els.growthMonthlySection.hidden = target !== 'monthly';
     els.growthPeriodSection.hidden = target !== 'period';
+    els.growthHoldingsSection.hidden = target !== 'holdings';
+    els.growthTradeSection.hidden = target !== 'trade';
     updateGrowthDialogNote(target);
     if (focus) {
       tabByKey[target].focus();
+    }
+    if (els.growthDialog.open) {
+      tabByKey[target].scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        container: 'nearest',
+      });
     }
   }
 
@@ -2875,7 +3024,7 @@
       if (isNum(data?.totalCount)) g.totalCount = Math.max(data.totalCount, g.rows.length);
       g.hasMore = Boolean(data?.hasMore) && incoming.length > 0 && g.rows.length < g.totalCount;
       renderGrowthTable({ append: incoming });
-      const row = state.rows.find((item) => item.code === g.code);
+      const row = findGrowthRow(g.code);
       if (row) renderGrowthSummary(row);
       if (!incoming.length && g.hasMore) {
         g.hasMore = false;
@@ -2896,15 +3045,7 @@
     list.append(item);
   }
 
-  function renderTradeDialog(row) {
-    const trade = row.trade;
-    const body = els.tradeDialogBody;
-    body.replaceChildren();
-    if (!trade) {
-      body.append(el('p', 'trade-empty', '暂无该基金的交易规则数据。'));
-      return;
-    }
-
+  function makeTradeDialogGrid(trade) {
     const grid = el('div', 'trade-dialog-grid');
 
     const redemption = el('section', 'trade-section');
@@ -2992,7 +3133,17 @@
     }
     grid.append(purchaseSection);
 
-    body.append(grid);
+    return grid;
+  }
+
+  function renderTradeDialog(row) {
+    const body = els.tradeDialogBody;
+    body.replaceChildren();
+    if (!row.trade) {
+      body.append(el('p', 'trade-empty', '暂无该基金的交易规则数据。'));
+      return;
+    }
+    body.append(makeTradeDialogGrid(row.trade));
   }
 
   let previewAnchor = null;
@@ -4021,10 +4172,10 @@
     loadStockQuotes(row);
   }
 
-  function makeDurationCard({ label, value, date, extraText }) {
+  function makeDurationCard({ label, value, date, extraText }, headingTag = 'h2') {
     const card = el('article', 'duration-card');
     card.append(
-      el('h2', 'duration-card-title', label),
+      el(headingTag, 'duration-card-title', label),
       el('p', 'duration-card-value', formatDurationYears(value)),
       el(
         'p',
@@ -4883,7 +5034,7 @@
   }
 
   function showGrowthDialog(code) {
-    const row = state.rows.find((item) => item.code === code);
+    const row = findGrowthRow(code);
     if (!row) return;
 
     const rows = growthSeriesNewestFirst(row.dailyGrowth);
@@ -4906,10 +5057,15 @@
     renderGrowthSummary(row);
     renderMonthlyGrowthTable(row);
     renderPeriodComparison(row);
+    renderGrowthHoldingInfo(row);
+    renderGrowthTradeInfo(row);
     hideGrowthLoadMessage();
     els.growthTabDaily.disabled = Boolean(row.isMoneyFund);
     els.growthTabMonthly.disabled = false;
     els.growthTabPeriod.disabled = false;
+    els.growthTabHoldings.disabled = false;
+    els.growthTabTrade.disabled = false;
+    els.growthTabs.hidden = false;
 
     if (row.isMoneyFund) {
       els.growthTableBody.replaceChildren();
@@ -4930,6 +5086,147 @@
 
     setGrowthTab(row.isMoneyFund ? 'monthly' : 'daily');
     if (!els.growthDialog.open) els.growthDialog.showModal();
+  }
+
+  function findGrowthRow(code) {
+    return (
+      state.rows.find((item) => item.code === code) ||
+      state.growthDetailRows.get(code) ||
+      null
+    );
+  }
+
+  function showGrowthDetailPending(detail) {
+    const growth = {
+      code: detail.code,
+      pageSize: 30,
+      page: 1,
+      totalCount: 0,
+      hasMore: false,
+      loading: false,
+      rows: [],
+    };
+    state.growth = growth;
+
+    els.growthDialogTitle.textContent = detail.name || `基金 ${detail.code}`;
+    els.growthDialogMeta.textContent = [detail.code, detail.type, detail.company]
+      .filter(Boolean)
+      .join(' · ');
+    const status = el('p', 'growth-detail-status', '正在加载涨幅、持仓与交易信息…');
+    status.setAttribute('role', 'status');
+    els.growthDialogSummary.replaceChildren(status);
+    els.growthTabs.hidden = true;
+    for (const tab of [
+      els.growthTabDaily,
+      els.growthTabMonthly,
+      els.growthTabPeriod,
+      els.growthTabHoldings,
+      els.growthTabTrade,
+    ]) {
+      tab.disabled = true;
+      tab.setAttribute('aria-selected', 'false');
+      tab.setAttribute('tabindex', '-1');
+      tab.classList.remove('is-active');
+    }
+    els.growthTableSection.hidden = true;
+    els.growthMonthlySection.hidden = true;
+    els.growthPeriodSection.hidden = true;
+    els.growthHoldingsSection.hidden = true;
+    els.growthTradeSection.hidden = true;
+    els.growthTableTitle.textContent = '每日涨跌幅';
+    els.growthTableBody.replaceChildren();
+    els.growthMonthlyBody.replaceChildren();
+    els.growthPeriodBody.replaceChildren();
+    els.growthHoldingsContent.replaceChildren();
+    els.growthTradeContent.replaceChildren();
+    els.growthCount.textContent = '';
+    els.growthLoadMore.hidden = true;
+    els.growthLoadMore.disabled = true;
+    hideGrowthLoadMessage();
+    els.growthDialogNote.textContent = '';
+    if (!els.growthDialog.open) els.growthDialog.showModal();
+    return growth;
+  }
+
+  function showGrowthDetailError(growth, detail, message) {
+    if (!els.growthDialog.open || state.growth !== growth) return;
+    const status = el('p', 'growth-detail-status is-error', message);
+    status.setAttribute('role', 'alert');
+    const retry = el('button', 'btn growth-detail-retry', '重试');
+    retry.type = 'button';
+    retry.addEventListener('click', () => {
+      void loadGrowthDetail(detail);
+    });
+    els.growthDialogSummary.replaceChildren(status, retry);
+  }
+
+  async function loadGrowthDetail(detail) {
+    const code = detail.code;
+    const growth = showGrowthDetailPending(detail);
+    let request = growthDetailRequests.get(code);
+    if (!request) {
+      request = (async () => {
+        const response = await fetch(`/api/funds?codes=${encodeURIComponent(code)}`, {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          /* 非 JSON 响应在下面统一报错 */
+        }
+        if (!response.ok) {
+          throw new Error(data?.error || `加载失败（HTTP ${response.status}）`);
+        }
+        const row = Array.isArray(data?.rows)
+          ? data.rows.find((item) => item && item.code === code)
+          : null;
+        if (!row) throw new Error('未找到该基金的涨幅数据');
+        return row;
+      })();
+      growthDetailRequests.set(code, request);
+      request
+        .finally(() => {
+          if (growthDetailRequests.get(code) === request) growthDetailRequests.delete(code);
+        })
+        .catch(() => {});
+    }
+
+    try {
+      const row = await request;
+      const merged = {
+        ...row,
+        name: row.name || detail.name || null,
+        type: row.type || detail.type || null,
+        company: row.company || detail.company || null,
+      };
+      state.growthDetailRows.set(code, merged);
+      if (state.growth === growth && els.growthDialog.open) {
+        showGrowthDialog(code);
+      }
+    } catch (err) {
+      const reason = err instanceof TypeError ? '网络错误，请稍后重试' : err?.message;
+      showGrowthDetailError(growth, detail, `加载失败：${reason || '网络错误，请稍后重试'}`);
+    }
+  }
+
+  function openRankFundGrowth(detail) {
+    const code = typeof detail?.code === 'string' ? detail.code.trim() : '';
+    if (!/^\d{6}$/.test(code)) return;
+    const fallback = {
+      code,
+      name: typeof detail.name === 'string' ? detail.name.trim() : '',
+      type: typeof detail.type === 'string' ? detail.type.trim() : '',
+      company: typeof detail.company === 'string' ? detail.company.trim() : '',
+    };
+    const existing =
+      state.rows.find((item) => item.code === code) || state.growthDetailRows.get(code);
+    if (existing) {
+      showGrowthDialog(code);
+      return;
+    }
+    void loadGrowthDetail(fallback);
   }
 
   // ---------------------------------------------------------------------------
@@ -5431,13 +5728,8 @@
   // 事件绑定
   // ---------------------------------------------------------------------------
 
-  els.refreshBtn.addEventListener('click', () => {
-    if (window.fundRankPage?.isActive()) {
-      window.fundRankPage.refresh();
-      return;
-    }
-    loadFunds({ refresh: true });
-  });
+  // 顶部按钮始终作用于自选基金；排行列表由排行页自己的“刷新排行”按钮刷新。
+  els.refreshBtn.addEventListener('click', () => loadFunds({ refresh: true }));
   els.checkBtn.addEventListener('click', () => loadFunds({ check: true }));
 
   els.filterInput.addEventListener('input', () => applyFilter(els.filterInput.value));
@@ -5798,9 +6090,13 @@
   });
   els.growthTabs.addEventListener('keydown', (event) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    const tabs = [els.growthTabDaily, els.growthTabMonthly, els.growthTabPeriod].filter(
-      (tab) => !tab.disabled,
-    );
+    const tabs = [
+      els.growthTabDaily,
+      els.growthTabMonthly,
+      els.growthTabPeriod,
+      els.growthTabHoldings,
+      els.growthTabTrade,
+    ].filter((tab) => !tab.disabled);
     if (!tabs.length) return;
     event.preventDefault();
     const currentIndex = tabs.indexOf(document.activeElement);
@@ -6252,6 +6548,11 @@
       return;
     }
     loadFunds({ check: true });
+  });
+
+  // 排行页的基金名称按钮请求打开同一个涨幅详情弹窗；非自选基金按需加载。
+  window.addEventListener('fund-dashboard:open-fund-growth', (event) => {
+    openRankFundGrowth(event.detail);
   });
 
   // 返回顶部：显隐由 styles.css 的 @container scroll-state() 纯 CSS 控制，这里只负责行为。
