@@ -938,7 +938,7 @@
             aria-selected="false"
             tabindex="-1"
           >
-            阶段对比
+            阶段与走势
           </button>
           <button
             type="button"
@@ -1027,6 +1027,104 @@
           tabindex="0"
           hidden
         >
+          <figure
+            class="growth-performance"
+            id="growthPerformanceFigure"
+            aria-labelledby="growthPerformanceTitle"
+          >
+            <div class="growth-performance-inner">
+              <div class="growth-performance-head">
+                <div>
+                  <h2 id="growthPerformanceTitle">累计收益走势</h2>
+                  <p class="growth-performance-sub">区间起点归零，比较基金、同类与市场指数</p>
+                </div>
+                <div
+                  class="growth-performance-ranges"
+                  id="growthPerformanceRanges"
+                  role="group"
+                  aria-label="走势区间"
+                >
+                  <button
+                    type="button"
+                    class="growth-performance-range"
+                    data-performance-range="1m"
+                    aria-pressed="false"
+                  >
+                    近1月
+                  </button>
+                  <button
+                    type="button"
+                    class="growth-performance-range"
+                    data-performance-range="3m"
+                    aria-pressed="false"
+                  >
+                    近3月
+                  </button>
+                  <button
+                    type="button"
+                    class="growth-performance-range"
+                    data-performance-range="6m"
+                    aria-pressed="false"
+                  >
+                    近6月
+                  </button>
+                  <button
+                    type="button"
+                    class="growth-performance-range"
+                    data-performance-range="1y"
+                    aria-pressed="true"
+                  >
+                    近1年
+                  </button>
+                  <button
+                    type="button"
+                    class="growth-performance-range"
+                    data-performance-range="3y"
+                    aria-pressed="false"
+                  >
+                    近3年
+                  </button>
+                  <button
+                    type="button"
+                    class="growth-performance-range"
+                    data-performance-range="all"
+                    aria-pressed="false"
+                  >
+                    成立以来
+                  </button>
+                </div>
+              </div>
+              <div
+                class="growth-performance-status"
+                id="growthPerformanceStatus"
+                role="status"
+                aria-live="polite"
+              >
+                切换到本页时加载走势数据。
+              </div>
+              <ul
+                class="growth-performance-legend"
+                id="growthPerformanceLegend"
+                role="list"
+                aria-label="走势图例"
+                hidden
+              ></ul>
+              <div class="growth-performance-chart" id="growthPerformanceChart"></div>
+              <p class="growth-performance-warning" id="growthPerformanceWarning" hidden></p>
+              <details class="growth-performance-details" id="growthPerformanceDetails">
+                <summary>查看走势数据表</summary>
+                <div
+                  class="growth-performance-table-wrap"
+                  id="growthPerformanceTable"
+                  role="region"
+                  aria-label="走势数据表"
+                  tabindex="0"
+                ></div>
+              </details>
+            </div>
+            <figcaption class="growth-performance-caption" id="growthPerformanceCaption"></figcaption>
+          </figure>
+
           <div class="growth-table-head">
             <h2 id="growthPeriodTitle">阶段涨幅对比</h2>
             <p class="growth-table-hint">天天基金官方区间口径</p>

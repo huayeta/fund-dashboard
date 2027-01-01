@@ -44,6 +44,13 @@ const {
 const { createTiantianClient } = require('./lib/tiantian');
 const { createHolidayCalendar } = require('./lib/holiday');
 const {
+  DEFAULT_PERFORMANCE_RANGE,
+  PERFORMANCE_POINT_COUNT,
+  PERFORMANCE_RANGES,
+  normalizeFundPerformance,
+  startDateForRange,
+} = require('./lib/performance');
+const {
   RankQueryError,
   RankUpstreamError,
   parseRankQuery,
@@ -70,6 +77,13 @@ const DURATION_TTL_MS = Number(process.env.DURATION_TTL_MS || 30 * 60 * 1000);
 const RANK_CACHE_TTL_MS = Number(process.env.RANK_CACHE_TTL_MS || 60 * 1000);
 const FUND_TYPES_CACHE_TTL_MS = Number(
   process.env.FUND_TYPES_CACHE_TTL_MS || 6 * 60 * 60 * 1000,
+);
+const PERFORMANCE_TTL_MS = Number(
+  process.env.PERFORMANCE_TTL_MS || 15 * 60 * 1000,
+);
+const PERFORMANCE_CACHE_MAX = Math.max(
+  10,
+  Number(process.env.PERFORMANCE_CACHE_MAX || 120),
 );
 const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 20000);
 const FUND_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.FUND_CONCURRENCY || 4)));
@@ -117,6 +131,7 @@ const UPSTREAM_CALLS = Object.freeze({
   myQQStock: tiantian.getStockQuotes, // 腾讯股票行情（批量实时涨跌）
   mySinaFundValuation: tiantian.getSinaFundValuations, // 新浪基金估值（批量）
   fundInterpretationV2: tiantian.getFundInterpretation, // AI 秒懂基金兜底
+  fundVPageAccV2: tiantian.getFundPerformance, // 累计收益走势
 });
 
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
@@ -219,8 +234,24 @@ function normalizeCodes(values) {
 
 const cache = new Map();
 const inflight = new Map();
+// 累计收益走势单独缓存归一化结果，不进入基金快照，也不受自选刷新影响。
+const performanceCache = new Map();
+const performanceInflight = new Map();
 // 每只基金最近一次历史净值日期，以及最近一次完成概况+持仓全量刷新的日期。
 const fundStates = new Map();
+
+function setPerformanceCache(key, value) {
+  performanceCache.set(key, { value, expiresAt: Date.now() + PERFORMANCE_TTL_MS });
+  if (performanceCache.size > PERFORMANCE_CACHE_MAX) {
+    const now = Date.now();
+    for (const [cacheKey, entry] of performanceCache) {
+      if (entry.expiresAt <= now) performanceCache.delete(cacheKey);
+    }
+    while (performanceCache.size > PERFORMANCE_CACHE_MAX) {
+      performanceCache.delete(performanceCache.keys().next().value);
+    }
+  }
+}
 
 async function fetchUpstream(name, params = {}, { force = false, ttl = CACHE_TTL_MS } = {}) {
   const call = UPSTREAM_CALLS[name];
@@ -1208,6 +1239,77 @@ async function handleFundGrowthHistory(req, res, url, code) {
   sendJson(res, 200, { code, page, pageSize, totalCount, hasMore, rows });
 }
 
+async function handleFundPerformance(req, res, url, code) {
+  if (!isFundCode(code)) throw new HttpError(400, '基金代码格式不正确');
+  const range = String(
+    url.searchParams.get('range') || DEFAULT_PERFORMANCE_RANGE,
+  ).trim();
+  if (!PERFORMANCE_RANGES.includes(range)) {
+    throw new HttpError(400, '走势区间不正确');
+  }
+  const indexCode = String(url.searchParams.get('indexCode') || '000300').trim();
+  if (!/^\d{6}$/.test(indexCode)) throw new HttpError(400, '对比指数代码格式不正确');
+  const startDate = startDateForRange(range);
+  const key = `${code}|${range}|${indexCode}`;
+
+  const hit = performanceCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return sendJson(res, 200, { ...hit.value, cached: true });
+  }
+
+  let task = performanceInflight.get(key);
+  if (!task) {
+    task = (async () => {
+      let payload;
+      try {
+        payload = await tiantian.getFundPerformance({
+          code,
+          indexCode,
+          startDate: startDate || '',
+          pointCount: PERFORMANCE_POINT_COUNT,
+        });
+      } catch (err) {
+        const message = err?.message || '未知错误';
+        throw new HttpError(
+          502,
+          message.startsWith('累计收益') ? message : `累计收益获取失败：${message}`,
+        );
+      }
+      let normalized;
+      try {
+        normalized = normalizeFundPerformance(payload, {
+          code,
+          range,
+          indexCode,
+          startDate: startDate || '',
+        });
+      } catch (err) {
+        throw new HttpError(
+          502,
+          err?.message?.startsWith('累计收益')
+            ? err.message
+            : `累计收益获取失败：${err?.message || '未知错误'}`,
+        );
+      }
+      setPerformanceCache(key, normalized);
+      return normalized;
+    })();
+    performanceInflight.set(key, task);
+    task.finally(() => {
+      if (performanceInflight.get(key) === task) performanceInflight.delete(key);
+    }).catch(() => {});
+  }
+
+  try {
+    const data = await task;
+    sendJson(res, 200, { ...data, cached: false });
+  } catch (err) {
+    throw err instanceof HttpError
+      ? err
+      : new HttpError(502, err?.message || '累计收益获取失败');
+  }
+}
+
 async function handleSearch(req, res, url) {
   const query = String(url.searchParams.get('q') || '').trim();
   if (!query) return sendJson(res, 200, { results: [] });
@@ -1449,6 +1551,12 @@ async function handleApi(req, res, url, pathname) {
   if (pathname === '/api/fund-types') {
     if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
     return handleFundTypes(req, res, url);
+  }
+
+  const performanceMatch = /^\/api\/funds\/([^/]+)\/performance$/.exec(pathname);
+  if (performanceMatch) {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持的请求方法');
+    return handleFundPerformance(req, res, url, performanceMatch[1]);
   }
 
   const growthMatch = /^\/api\/funds\/([^/]+)\/growth$/.exec(pathname);

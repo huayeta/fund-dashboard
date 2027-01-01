@@ -41,6 +41,16 @@
       loading: false,
       rows: [],
     },
+    performance: {
+      code: null,
+      range: '1y',
+      data: null,
+      loading: false,
+      error: null,
+      seq: 0,
+      controller: null,
+      cache: new Map(),
+    },
     // 从排行页按需加载的基金行，仅用于涨幅详情弹窗，不属于自选列表。
     growthDetailRows: new Map(),
   };
@@ -107,6 +117,14 @@
     growthHoldingsContent: document.getElementById('growthHoldingsContent'),
     growthTradeSection: document.getElementById('growthTradeSection'),
     growthTradeContent: document.getElementById('growthTradeContent'),
+    growthPerformanceRanges: document.getElementById('growthPerformanceRanges'),
+    growthPerformanceStatus: document.getElementById('growthPerformanceStatus'),
+    growthPerformanceLegend: document.getElementById('growthPerformanceLegend'),
+    growthPerformanceChart: document.getElementById('growthPerformanceChart'),
+    growthPerformanceWarning: document.getElementById('growthPerformanceWarning'),
+    growthPerformanceDetails: document.getElementById('growthPerformanceDetails'),
+    growthPerformanceTable: document.getElementById('growthPerformanceTable'),
+    growthPerformanceCaption: document.getElementById('growthPerformanceCaption'),
     growthTableTitle: document.getElementById('growthTableTitle'),
     growthTableBody: document.getElementById('growthTableBody'),
     growthMonthlyBody: document.getElementById('growthMonthlyBody'),
@@ -2858,6 +2876,691 @@
     els.growthTradeContent.append(makeTradeDialogGrid(row.trade));
   }
 
+  const PERFORMANCE_RANGES = Object.freeze(['1m', '3m', '6m', '1y', '3y', 'all']);
+  const PERFORMANCE_CACHE_TTL_MS = 5 * 60 * 1000;
+  const PERFORMANCE_CACHE_MAX = 60;
+  let performanceChartResizeFrame = 0;
+
+  function isPerformanceRange(value) {
+    return PERFORMANCE_RANGES.includes(value);
+  }
+
+  function updatePerformanceRangeButtons(range) {
+    for (const button of els.growthPerformanceRanges.querySelectorAll(
+      'button[data-performance-range]',
+    )) {
+      button.setAttribute(
+        'aria-pressed',
+        String(button.dataset.performanceRange === range),
+      );
+    }
+  }
+
+  function clearPerformanceView() {
+    els.growthPerformanceChart.replaceChildren();
+    els.growthPerformanceLegend.replaceChildren();
+    els.growthPerformanceLegend.hidden = true;
+    els.growthPerformanceWarning.hidden = true;
+    els.growthPerformanceWarning.textContent = '';
+    els.growthPerformanceCaption.textContent = '';
+    els.growthPerformanceTable.replaceChildren();
+    els.growthPerformanceDetails.open = false;
+    els.growthPerformanceDetails.hidden = true;
+    els.growthPerformanceChart.removeAttribute('data-chart-width');
+  }
+
+  function setPerformanceStatus(message, kind = '') {
+    const status = els.growthPerformanceStatus;
+    status.className = `growth-performance-status${kind ? ` is-${kind}` : ''}`;
+    status.replaceChildren();
+    if (message) status.append(document.createTextNode(message));
+    status.hidden = !message;
+  }
+
+  function showPerformanceError(message) {
+    setPerformanceStatus('');
+    els.growthPerformanceStatus.hidden = false;
+    els.growthPerformanceStatus.className = 'growth-performance-status is-error';
+    els.growthPerformanceStatus.append(document.createTextNode(`${message} `));
+    const retry = el('button', 'btn growth-performance-retry', '重试');
+    retry.type = 'button';
+    retry.addEventListener('click', () => {
+      void loadGrowthPerformance(state.performance.range, { force: true });
+    });
+    els.growthPerformanceStatus.append(retry);
+  }
+
+  function resetGrowthPerformance(code) {
+    const perf = state.performance;
+    perf.seq += 1;
+    perf.controller?.abort();
+    perf.controller = null;
+    perf.code = code;
+    perf.data = null;
+    perf.loading = false;
+    perf.error = null;
+    updatePerformanceRangeButtons(perf.range);
+    clearPerformanceView();
+    setPerformanceStatus(
+      code ? '切换到“阶段与走势”时加载走势数据。' : '',
+    );
+  }
+
+  function performanceCacheKey(code, range) {
+    return `${code}|${range}`;
+  }
+
+  function getCachedPerformance(code, range) {
+    const key = performanceCacheKey(code, range);
+    const hit = state.performance.cache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > PERFORMANCE_CACHE_TTL_MS) {
+      state.performance.cache.delete(key);
+      return null;
+    }
+    return hit.data;
+  }
+
+  function setCachedPerformance(code, range, data) {
+    const cache = state.performance.cache;
+    cache.set(performanceCacheKey(code, range), { at: Date.now(), data });
+    while (cache.size > PERFORMANCE_CACHE_MAX) {
+      cache.delete(cache.keys().next().value);
+    }
+  }
+
+  function performanceSeriesClass(key) {
+    return `chart-series-${key}`;
+  }
+
+  function performanceAxisLabel(value) {
+    const absolute = Math.abs(value);
+    const digits = absolute >= 10 ? 0 : 1;
+    return `${value > 0 ? '+' : ''}${value.toFixed(digits)}%`;
+  }
+
+  function performanceDateTick(ms, spanDays) {
+    const date = new Date(ms);
+    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(date.getUTCDate()).padStart(2, '0');
+    if (spanDays <= 120) return `${month}-${day}`;
+    return `${date.getUTCFullYear()}-${month}`;
+  }
+
+  function performancePeak(data, key) {
+    const provided = data?.peaks?.[key];
+    if (provided && isNum(provided.value) && provided.date) return provided;
+    const series = data?.series?.find((entry) => entry.key === key);
+    if (!series || !Array.isArray(series.points)) return null;
+    let best = null;
+    for (const [date, value] of series.points) {
+      if (!isNum(value)) continue;
+      if (!best || value > best.value) best = { date, value };
+    }
+    return best;
+  }
+
+  function performanceDisplayData(data) {
+    if (!data || !Array.isArray(data.series)) return data;
+    const row = findGrowthRow(state.growth.code);
+    if (row?.category !== 'bond') return data;
+    const series = data.series.filter((entry) => entry.key !== 'index');
+    const allowed = new Set(series.map((entry) => entry.key));
+    const peaks = data.peaks
+      ? Object.fromEntries(
+          Object.entries(data.peaks).filter(([key]) => allowed.has(key)),
+        )
+      : data.peaks;
+    const latest = data.latest
+      ? {
+          ...data.latest,
+          values: Object.fromEntries(
+            Object.entries(data.latest.values || {}).filter(([key]) =>
+              allowed.has(key),
+            ),
+          ),
+        }
+      : data.latest;
+    return { ...data, series, peaks, latest };
+  }
+
+  function performanceDescription(data) {
+    const parts = data.series.map(
+      (series) =>
+        `${series.name} ${isNum(data.latest?.values?.[series.key])
+          ? formatPercent(data.latest.values[series.key])
+          : '暂无数据'}`,
+    );
+    const fundPeak = performancePeak(data, 'fund');
+    const peakText = fundPeak
+      ? `本基金最高 ${formatPercent(fundPeak.value)}（${fundPeak.date}）。`
+      : '';
+    const warning = data.warnings?.length ? ` ${data.warnings.join(' ')}` : '';
+    return `${data.from || '—'} 至 ${data.to || '—'}，区间起点归零。${parts.join('，')}。${peakText}数据来源天天基金，历史业绩不代表未来表现。${warning}`;
+  }
+
+  function buildPerformanceChart(width, data) {
+    if (!data || !Array.isArray(data.series) || !data.series.length) return null;
+    const compact = width < 560;
+    const height = compact ? 220 : 280;
+    const margin = {
+      top: 18,
+      right: compact ? 14 : 18,
+      bottom: 28,
+      left: compact ? 44 : 50,
+    };
+    const innerWidth = Math.max(120, width - margin.left - margin.right);
+    const innerHeight = height - margin.top - margin.bottom;
+    const parseTime = (date) => Date.parse(date);
+    const allPoints = data.series.flatMap((series) => series.points);
+    const times = allPoints
+      .map(([date]) => parseTime(date))
+      .filter((value) => Number.isFinite(value));
+    const values = allPoints
+      .map(([, value]) => value)
+      .filter((value) => isNum(value));
+    if (!times.length || !values.length) return null;
+
+    let timeMin = Math.min(...times);
+    let timeMax = Math.max(...times);
+    if (timeMax === timeMin) {
+      timeMin -= 24 * 60 * 60 * 1000;
+      timeMax += 24 * 60 * 60 * 1000;
+    }
+    let valueMin = Math.min(0, ...values);
+    let valueMax = Math.max(0, ...values);
+    if (valueMax === valueMin) {
+      valueMin -= 1;
+      valueMax += 1;
+    }
+    const valuePadding = (valueMax - valueMin) * 0.08;
+    valueMin -= valuePadding;
+    valueMax += valuePadding;
+    const spanDays = (timeMax - timeMin) / (24 * 60 * 60 * 1000);
+
+    const x = (time) =>
+      margin.left + ((time - timeMin) / (timeMax - timeMin)) * innerWidth;
+    const y = (value) =>
+      margin.top + ((valueMax - value) / (valueMax - valueMin)) * innerHeight;
+
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNs, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-labelledby', 'growthPerformanceSvgTitle growthPerformanceSvgDesc');
+    svg.setAttribute('focusable', 'false');
+    const title = document.createElementNS(svgNs, 'title');
+    title.id = 'growthPerformanceSvgTitle';
+    title.textContent = `${data.fundName || data.code || '基金'} 累计收益走势图`;
+    const desc = document.createElementNS(svgNs, 'desc');
+    desc.id = 'growthPerformanceSvgDesc';
+    desc.textContent = performanceDescription(data);
+    svg.append(title, desc);
+
+    const grid = document.createElementNS(svgNs, 'g');
+    grid.setAttribute('aria-hidden', 'true');
+    const gridCount = compact ? 3 : 4;
+    for (let index = 0; index <= gridCount; index += 1) {
+      const value = valueMax - ((valueMax - valueMin) * index) / gridCount;
+      const py = y(value);
+      const line = document.createElementNS(svgNs, 'line');
+      line.setAttribute('x1', String(margin.left));
+      line.setAttribute('x2', String(width - margin.right));
+      line.setAttribute('y1', py.toFixed(2));
+      line.setAttribute('y2', py.toFixed(2));
+      line.setAttribute('class', 'chart-grid-line');
+      grid.append(line);
+      const label = document.createElementNS(svgNs, 'text');
+      label.setAttribute('x', String(margin.left - 8));
+      label.setAttribute('y', (py + 3).toFixed(2));
+      label.setAttribute('text-anchor', 'end');
+      label.setAttribute('class', 'chart-axis-label');
+      label.textContent = performanceAxisLabel(value);
+      grid.append(label);
+    }
+
+    const xTickCount = compact ? 3 : 5;
+    for (let index = 0; index < xTickCount; index += 1) {
+      const time = timeMin + ((timeMax - timeMin) * index) / (xTickCount - 1);
+      const px = x(time);
+      const label = document.createElementNS(svgNs, 'text');
+      label.setAttribute('x', px.toFixed(2));
+      label.setAttribute('y', String(height - 8));
+      label.setAttribute(
+        'text-anchor',
+        index === 0 ? 'start' : index === xTickCount - 1 ? 'end' : 'middle',
+      );
+      label.setAttribute('class', 'chart-axis-label');
+      label.textContent = performanceDateTick(time, spanDays);
+      grid.append(label);
+      if (index > 0) {
+        const vertical = document.createElementNS(svgNs, 'line');
+        vertical.setAttribute('x1', px.toFixed(2));
+        vertical.setAttribute('x2', px.toFixed(2));
+        vertical.setAttribute('y1', String(margin.top));
+        vertical.setAttribute('y2', String(height - margin.bottom));
+        vertical.setAttribute('class', 'chart-grid-line chart-grid-line--vertical');
+        grid.append(vertical);
+      }
+    }
+    if (valueMin <= 0 && valueMax >= 0) {
+      const zero = document.createElementNS(svgNs, 'line');
+      zero.setAttribute('x1', String(margin.left));
+      zero.setAttribute('x2', String(width - margin.right));
+      zero.setAttribute('y1', y(0).toFixed(2));
+      zero.setAttribute('y2', y(0).toFixed(2));
+      zero.setAttribute('class', 'chart-zero-line');
+      grid.append(zero);
+    }
+    svg.append(grid);
+
+    const breaks = new Set((data.anomalies || []).map((item) => item.date));
+    for (const anomaly of data.anomalies || []) {
+      const px = x(parseTime(anomaly.date));
+      const line = document.createElementNS(svgNs, 'line');
+      line.setAttribute('x1', px.toFixed(2));
+      line.setAttribute('x2', px.toFixed(2));
+      line.setAttribute('y1', String(margin.top));
+      line.setAttribute('y2', String(height - margin.bottom));
+      line.setAttribute('class', 'chart-anomaly-line');
+      line.setAttribute('aria-hidden', 'true');
+      svg.append(line);
+    }
+
+    for (const series of data.series) {
+      const points = Array.isArray(series.points) ? series.points : [];
+      let pathData = '';
+      let segmentStarted = false;
+      let lastPoint = null;
+      for (const [date, value] of points) {
+        if (!isNum(value)) {
+          segmentStarted = false;
+          continue;
+        }
+        const time = parseTime(date);
+        if (!Number.isFinite(time)) {
+          segmentStarted = false;
+          continue;
+        }
+        const px = x(time).toFixed(2);
+        const py = y(value).toFixed(2);
+        if (!segmentStarted || breaks.has(date)) {
+          pathData += `M${px} ${py}`;
+        } else {
+          pathData += `L${px} ${py}`;
+        }
+        segmentStarted = true;
+        lastPoint = [date, value];
+      }
+      if (pathData) {
+        const path = document.createElementNS(svgNs, 'path');
+        path.setAttribute('d', pathData);
+        path.setAttribute(
+          'class',
+          `chart-line ${performanceSeriesClass(series.key)}`,
+        );
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('stroke-linejoin', 'round');
+        path.setAttribute('aria-hidden', 'true');
+        svg.append(path);
+      }
+      if (lastPoint) {
+        const point = document.createElementNS(svgNs, 'circle');
+        point.setAttribute('cx', x(parseTime(lastPoint[0])).toFixed(2));
+        point.setAttribute('cy', y(lastPoint[1]).toFixed(2));
+        point.setAttribute('r', '3');
+        point.setAttribute(
+          'class',
+          `chart-point chart-last-point ${performanceSeriesClass(series.key)}`,
+        );
+        point.setAttribute('aria-hidden', 'true');
+        svg.append(point);
+      }
+    }
+
+    for (const series of data.series) {
+      if (series.key === 'fund') continue;
+      const peak = performancePeak(data, series.key);
+      if (!peak) continue;
+      const peakTime = parseTime(peak.date);
+      if (!Number.isFinite(peakTime)) continue;
+      const peakDot = document.createElementNS(svgNs, 'circle');
+      peakDot.setAttribute('cx', x(peakTime).toFixed(2));
+      peakDot.setAttribute('cy', y(peak.value).toFixed(2));
+      peakDot.setAttribute('r', '3.5');
+      peakDot.setAttribute(
+        'class',
+        `chart-point chart-peak-dot ${performanceSeriesClass(series.key)}`,
+      );
+      peakDot.setAttribute('aria-hidden', 'true');
+      const peakTitle = document.createElementNS(svgNs, 'title');
+      peakTitle.textContent = `${series.name}最高点：${peak.date}，${formatPercent(peak.value)}`;
+      peakDot.append(peakTitle);
+      svg.append(peakDot);
+    }
+
+    const fundPeak = performancePeak(data, 'fund');
+    if (fundPeak) {
+      const peakTime = parseTime(fundPeak.date);
+      if (Number.isFinite(peakTime)) {
+        const peakX = x(peakTime);
+        const peakY = y(fundPeak.value);
+        const ring = document.createElementNS(svgNs, 'circle');
+        ring.setAttribute('cx', peakX.toFixed(2));
+        ring.setAttribute('cy', peakY.toFixed(2));
+        ring.setAttribute('r', '8');
+        ring.setAttribute('class', 'chart-fund-peak-ring');
+        ring.setAttribute('aria-hidden', 'true');
+        svg.append(ring);
+        const dot = document.createElementNS(svgNs, 'circle');
+        dot.setAttribute('cx', peakX.toFixed(2));
+        dot.setAttribute('cy', peakY.toFixed(2));
+        dot.setAttribute('r', '4.5');
+        dot.setAttribute('class', 'chart-fund-peak-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        const dotTitle = document.createElementNS(svgNs, 'title');
+        dotTitle.textContent = `本基金最高点：${fundPeak.date}，${formatPercent(fundPeak.value)}`;
+        dot.append(dotTitle);
+        svg.append(dot);
+
+        const anchor =
+          peakX < margin.left + innerWidth * 0.25
+            ? 'start'
+            : peakX > margin.left + innerWidth * 0.75
+              ? 'end'
+              : 'middle';
+        let labelX = peakX;
+        if (anchor === 'start') {
+          labelX = Math.min(peakX + 10, width - margin.right - 90);
+        } else if (anchor === 'end') {
+          labelX = Math.max(peakX - 10, margin.left + 90);
+        } else {
+          labelX = Math.min(
+            width - margin.right - 70,
+            Math.max(margin.left + 70, peakX),
+          );
+        }
+        let labelY = peakY - 20;
+        let dateY = peakY - 8;
+        if (labelY < margin.top + 10) {
+          labelY = peakY + 22;
+          dateY = peakY + 34;
+        }
+        const label = document.createElementNS(svgNs, 'text');
+        label.setAttribute('x', labelX.toFixed(2));
+        label.setAttribute('y', labelY.toFixed(2));
+        label.setAttribute('text-anchor', anchor);
+        label.setAttribute('class', 'chart-peak-label');
+        label.setAttribute('aria-hidden', 'true');
+        label.textContent = `本基金最高 ${formatPercent(fundPeak.value)}`;
+        const dateLabel = document.createElementNS(svgNs, 'text');
+        dateLabel.setAttribute('x', labelX.toFixed(2));
+        dateLabel.setAttribute('y', dateY.toFixed(2));
+        dateLabel.setAttribute('text-anchor', anchor);
+        dateLabel.setAttribute('class', 'chart-peak-date');
+        dateLabel.setAttribute('aria-hidden', 'true');
+        dateLabel.textContent = fundPeak.date;
+        svg.append(label, dateLabel);
+      }
+    }
+
+    for (const anomaly of data.anomalies || []) {
+      const time = parseTime(anomaly.date);
+      if (!Number.isFinite(time) || !isNum(anomaly.to)) continue;
+      const dot = document.createElementNS(svgNs, 'circle');
+      dot.setAttribute('cx', x(time).toFixed(2));
+      dot.setAttribute('cy', y(anomaly.to).toFixed(2));
+      dot.setAttribute('r', '4');
+      dot.setAttribute('class', 'chart-anomaly-dot');
+      dot.setAttribute('aria-hidden', 'true');
+      svg.append(dot);
+    }
+    return svg;
+  }
+
+  function renderPerformanceChart(data) {
+    const container = els.growthPerformanceChart;
+    container.replaceChildren();
+    if (!data || !Array.isArray(data.series) || !data.series.length) {
+      container.removeAttribute('data-chart-width');
+      return;
+    }
+    const width = Math.max(260, Math.round(container.clientWidth || 640));
+    const svg = buildPerformanceChart(width, data);
+    if (!svg) {
+      container.removeAttribute('data-chart-width');
+      return;
+    }
+    container.dataset.chartWidth = String(width);
+    container.append(svg);
+  }
+
+  function renderPerformanceLegend(data) {
+    const legend = els.growthPerformanceLegend;
+    legend.replaceChildren();
+    if (!data?.series?.length) {
+      legend.hidden = true;
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const series of data.series) {
+      const latest = data.latest?.values?.[series.key];
+      const item = el('li', 'growth-performance-legend-item');
+      const swatch = el(
+        'span',
+        `growth-performance-swatch ${performanceSeriesClass(series.key)}`,
+      );
+      swatch.setAttribute('aria-hidden', 'true');
+      const label = el('span', 'growth-performance-legend-label', series.name);
+      const value = el(
+        'strong',
+        `growth-performance-legend-value ${trend(latest)}`,
+        isNum(latest) ? formatPercent(latest) : '—',
+      );
+      item.append(swatch, label, value);
+      fragment.append(item);
+    }
+    legend.append(fragment);
+    legend.hidden = false;
+  }
+
+  function renderPerformanceCaption(data) {
+    if (!data?.series?.length) {
+      els.growthPerformanceCaption.textContent = '';
+      return;
+    }
+    const parts = data.series.map(
+      (series) =>
+        `${series.name} ${formatPercent(data.latest?.values?.[series.key])}`,
+    );
+    const fundPeak = performancePeak(data, 'fund');
+    const peakText = fundPeak
+      ? `本基金区间最高 ${formatPercent(fundPeak.value)}（${fundPeak.date}）。`
+      : '';
+    els.growthPerformanceCaption.textContent =
+      `${data.from || '—'} 至 ${data.to || '—'}，区间起点归零：${parts.join('，')}。${peakText}数据来源：天天基金，历史业绩不代表未来表现。`;
+  }
+
+  function renderPerformanceTable(data) {
+    const wrap = els.growthPerformanceTable;
+    wrap.replaceChildren();
+    if (!data?.series?.length) return;
+    const table = el('table', 'growth-performance-table');
+    const caption = el(
+      'caption',
+      'visually-hidden',
+      `${data.fundName || data.code || '基金'} 累计收益走势数据，${data.from || '—'} 至 ${data.to || '—'}`,
+    );
+    table.append(caption);
+    const head = el('thead');
+    const headRow = el('tr');
+    const dateHead = el('th', null, '日期');
+    dateHead.scope = 'col';
+    headRow.append(dateHead);
+    for (const series of data.series) {
+      const th = el('th', null, series.name);
+      th.scope = 'col';
+      headRow.append(th);
+    }
+    head.append(headRow);
+    table.append(head);
+
+    const body = el('tbody');
+    const fragment = document.createDocumentFragment();
+    const dates = data.series[0].points.map(([date]) => date);
+    for (let index = 0; index < dates.length; index += 1) {
+      const row = el('tr');
+      const dateCell = el('th', null, dates[index]);
+      dateCell.scope = 'row';
+      row.append(dateCell);
+      let hasValue = false;
+      for (const series of data.series) {
+        const value = series.points[index]?.[1];
+        if (isNum(value)) hasValue = true;
+        row.append(el('td', null, isNum(value) ? formatPercent(value) : '—'));
+      }
+      if (hasValue) fragment.append(row);
+    }
+    body.append(fragment);
+    table.append(body);
+    wrap.append(table);
+  }
+
+  function renderGrowthPerformance(data) {
+    updatePerformanceRangeButtons(state.performance.range);
+    if (!data || !Array.isArray(data.series) || !data.series.length) {
+      clearPerformanceView();
+      setPerformanceStatus('暂无累计收益走势数据。', 'empty');
+      return;
+    }
+    const displayData = performanceDisplayData(data);
+    if (!displayData.series.length) {
+      clearPerformanceView();
+      setPerformanceStatus('暂无累计收益走势数据。', 'empty');
+      return;
+    }
+    setPerformanceStatus('');
+    els.growthPerformanceLegend.hidden = false;
+    els.growthPerformanceDetails.hidden = false;
+    renderPerformanceLegend(displayData);
+    renderPerformanceCaption(displayData);
+    renderPerformanceChart(displayData);
+    if (displayData.warnings?.length) {
+      els.growthPerformanceWarning.textContent = displayData.warnings.join(' ');
+      els.growthPerformanceWarning.hidden = false;
+    } else {
+      els.growthPerformanceWarning.textContent = '';
+      els.growthPerformanceWarning.hidden = true;
+    }
+    if (els.growthPerformanceDetails.open) renderPerformanceTable(displayData);
+  }
+
+  async function loadGrowthPerformance(range, { force = false } = {}) {
+    const perf = state.performance;
+    const code = state.growth.code;
+    if (!code || !isPerformanceRange(range)) return;
+
+    perf.range = range;
+    updatePerformanceRangeButtons(range);
+    if (!force) {
+      const cached = getCachedPerformance(code, range);
+      if (cached) {
+        perf.seq += 1;
+        perf.controller?.abort();
+        perf.controller = null;
+        perf.loading = false;
+        perf.error = null;
+        perf.data = cached;
+        renderGrowthPerformance(cached);
+        return;
+      }
+    }
+
+    perf.seq += 1;
+    const seq = perf.seq;
+    perf.controller?.abort();
+    const controller = new AbortController();
+    perf.controller = controller;
+    perf.loading = true;
+    perf.error = null;
+    perf.data = null;
+    clearPerformanceView();
+    setPerformanceStatus('正在加载累计收益走势…');
+
+    try {
+      const response = await fetch(
+        `/api/funds/${encodeURIComponent(code)}/performance?range=${encodeURIComponent(range)}`,
+        {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+          signal: controller.signal,
+        },
+      );
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch {
+        /* 非 JSON 响应在下面统一报错 */
+      }
+      if (!response.ok) {
+        throw new Error(payload?.error || `加载失败（HTTP ${response.status}）`);
+      }
+      if (!payload || !Array.isArray(payload.series)) {
+        throw new Error('走势接口返回格式异常');
+      }
+      if (seq !== perf.seq || perf.code !== code) return;
+      perf.loading = false;
+      perf.error = null;
+      perf.data = payload;
+      setCachedPerformance(code, range, payload);
+      renderGrowthPerformance(payload);
+    } catch (error) {
+      if (error?.name === 'AbortError' || seq !== perf.seq || perf.code !== code) {
+        return;
+      }
+      perf.loading = false;
+      perf.error = error?.message || '网络错误';
+      clearPerformanceView();
+      showPerformanceError(
+        `加载累计收益走势失败：${perf.error}，请稍后重试。`,
+      );
+    } finally {
+      if (perf.controller === controller) perf.controller = null;
+    }
+  }
+
+  function ensureGrowthPerformance() {
+    const perf = state.performance;
+    if (!state.growth.code) return;
+    if (perf.code !== state.growth.code) {
+      resetGrowthPerformance(state.growth.code);
+    }
+    if (perf.loading && perf.data) return;
+    if (perf.data) {
+      renderGrowthPerformance(perf.data);
+      return;
+    }
+    if (!perf.loading) void loadGrowthPerformance(perf.range);
+  }
+
+  function schedulePerformanceChartRender() {
+    if (els.growthPeriodSection.hidden || !state.performance.data) return;
+    cancelAnimationFrame(performanceChartResizeFrame);
+    performanceChartResizeFrame = requestAnimationFrame(() => {
+      if (els.growthPeriodSection.hidden || !state.performance.data) return;
+      const width = Math.round(els.growthPerformanceChart.clientWidth);
+      if (
+        width &&
+        String(width) !== els.growthPerformanceChart.dataset.chartWidth
+      ) {
+        renderPerformanceChart(performanceDisplayData(state.performance.data));
+      }
+    });
+  }
+
   function growthTabKey(button) {
     if (button === els.growthTabMonthly) return 'monthly';
     if (button === els.growthTabPeriod) return 'period';
@@ -2884,7 +3587,7 @@
     }
     if (tab === 'period') {
       els.growthDialogNote.textContent =
-        '阶段对比来自天天基金官方区间数据：同类排名为全市场同类排名，“7/1117”表示同类 1117 只基金中排第 7；同类平均、沪深300 和业绩基准均为同区间涨跌幅（%），缺失显示“—”。非货币基金主表的“近1月”按最近 20 个交易日复利计算，与本页官方“近1月”口径不同。';
+        '累计收益走势按天天基金公开接口返回的基金、同类平均、沪深300 与业绩基准累计收益率绘制，区间起点归零；异常跳变会断开曲线，数据可能滞后。阶段对比表为官方区间数据：同类排名为全市场同类排名，“7/1117”表示同类 1117 只基金中排第 7；同类平均、沪深300 和业绩基准均为同区间涨跌幅（%），缺失显示“—”。历史业绩不代表未来表现。';
       return;
     }
     if (row.isMoneyFund) {
@@ -2939,6 +3642,7 @@
         container: 'nearest',
       });
     }
+    if (target === 'period') ensureGrowthPerformance();
   }
 
   function updateGrowthMoreUi() {
@@ -5049,6 +5753,7 @@
       loading: false,
       rows,
     };
+    resetGrowthPerformance(row.code);
 
     els.growthDialogTitle.textContent = row.name || `基金 ${row.code}`;
     els.growthDialogMeta.textContent = [row.code, row.type, row.company]
@@ -5107,6 +5812,7 @@
       rows: [],
     };
     state.growth = growth;
+    resetGrowthPerformance(detail.code);
 
     els.growthDialogTitle.textContent = detail.name || `基金 ${detail.code}`;
     els.growthDialogMeta.textContent = [detail.code, detail.type, detail.company]
@@ -6108,6 +6814,27 @@
     setGrowthTab(growthTabKey(tabs[nextIndex]), { focus: true });
   });
   els.growthLoadMore.addEventListener('click', loadMoreGrowth);
+  els.growthPerformanceRanges.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-performance-range]');
+    if (!button || !els.growthPerformanceRanges.contains(button)) return;
+    const range = button.dataset.performanceRange;
+    if (!isPerformanceRange(range)) return;
+    if (range === state.performance.range && state.performance.loading) return;
+    if (range === state.performance.range && state.performance.data) return;
+    void loadGrowthPerformance(range);
+  });
+  els.growthPerformanceDetails.addEventListener('toggle', () => {
+    if (els.growthPerformanceDetails.open && state.performance.data) {
+      renderPerformanceTable(performanceDisplayData(state.performance.data));
+    }
+  });
+  els.growthDialog.addEventListener('close', () => {
+    state.performance.seq += 1;
+    state.performance.controller?.abort();
+    state.performance.controller = null;
+    state.performance.loading = false;
+  });
+  window.addEventListener('resize', schedulePerformanceChartRender);
 
   els.tradeDialogClose.addEventListener('click', () => els.tradeDialog.close());
   els.purchaseDialogClose.addEventListener('click', () => els.purchaseDialog.close());
