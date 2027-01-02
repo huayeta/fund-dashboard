@@ -101,6 +101,7 @@
     topStocksEmpty: document.getElementById('topStocksEmpty'),
     growthDialog: document.getElementById('growthDialog'),
     growthDialogTitle: document.getElementById('growthDialogTitle'),
+    growthDialogTitleStatus: document.getElementById('growthDialogTitleStatus'),
     growthDialogMeta: document.getElementById('growthDialogMeta'),
     growthDialogSummary: document.getElementById('growthDialogSummary'),
     growthTabs: document.getElementById('growthTabs'),
@@ -436,6 +437,37 @@
     }
     if (/暂停/.test(status)) return ' is-paused';
     return '';
+  }
+
+  function purchaseStatusLabel(trade) {
+    if (!trade?.purchase) return '申购信息暂无';
+    const summary = purchaseLimitSummary(trade);
+    return summary === '限购 —' ? '申购状态未知' : summary;
+  }
+
+  function updateGrowthDialogTitle(
+    name,
+    { trade = null, restricted = false, showStatus = true } = {},
+  ) {
+    const title = els.growthDialogTitle;
+    title.textContent = name;
+    title.classList.toggle('is-purchase-restricted', restricted);
+    title.title = restricted ? '暂停或限制申购' : '';
+
+    const badge = els.growthDialogTitleStatus;
+    badge.className = 'growth-dialog-title-status';
+    if (!showStatus) {
+      badge.hidden = true;
+      badge.textContent = '';
+      badge.removeAttribute('aria-label');
+      return;
+    }
+    const text = purchaseStatusLabel(trade);
+    const modifier = purchaseBadgeClass(trade).trim();
+    badge.textContent = text;
+    if (modifier) badge.classList.add(modifier);
+    badge.hidden = false;
+    badge.setAttribute('aria-label', `申购情况：${text}`);
   }
 
   function ownedEntries(row) {
@@ -5755,7 +5787,10 @@
     };
     resetGrowthPerformance(row.code);
 
-    els.growthDialogTitle.textContent = row.name || `基金 ${row.code}`;
+    updateGrowthDialogTitle(row.name || `基金 ${row.code}`, {
+      trade: row.trade,
+      restricted: isPurchaseRestricted(row),
+    });
     els.growthDialogMeta.textContent = [row.code, row.type, row.company]
       .filter(Boolean)
       .join(' · ');
@@ -5814,7 +5849,9 @@
     state.growth = growth;
     resetGrowthPerformance(detail.code);
 
-    els.growthDialogTitle.textContent = detail.name || `基金 ${detail.code}`;
+    updateGrowthDialogTitle(detail.name || `基金 ${detail.code}`, {
+      showStatus: false,
+    });
     els.growthDialogMeta.textContent = [detail.code, detail.type, detail.company]
       .filter(Boolean)
       .join(' · ');

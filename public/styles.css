@@ -3085,6 +3085,50 @@ tbody td.col-owned {
   line-height: 1.35;
 }
 
+.growth-dialog-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-block-start: 3px;
+}
+
+.growth-dialog-title-row h1 {
+  margin-block-start: 0;
+}
+
+.growth-dialog-title-row h1.is-purchase-restricted {
+  color: #6b7280;
+  font-weight: 100;
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+
+.growth-dialog-title-status {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 0.68rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.growth-dialog-title-status.is-limited,
+.growth-dialog-title-status.is-paused {
+  border-color: transparent;
+  background: var(--gold-bg);
+  color: var(--gold);
+}
+
+.growth-dialog-title-status[hidden] {
+  display: none;
+}
+
 .growth-dialog-meta {
   margin-block-start: 4px;
   color: var(--muted);
